@@ -155,7 +155,7 @@ export function updatesEnabled(settings: Settings, env: Record<string, string | 
 }
 
 /** Build, render and play the updates for a live call. */
-export async function startUpdates(call: CallRef, o: { trigger: 'command' | 'auto' | 'voice'; startedBy: string | null }, deps: RunDeps = defaultRunDeps()): Promise<StartResult> {
+export async function startUpdates(call: CallRef, o: { trigger: 'command' | 'auto' | 'voice' | 'button'; startedBy: string | null }, deps: RunDeps = defaultRunDeps()): Promise<StartResult> {
   const skip = (reason: StartReason): StartResult => ({ status: 'skipped', reason })
   const settings = await deps.settings()
   if (!updatesEnabled(settings, deps.env)) return skip('disabled')

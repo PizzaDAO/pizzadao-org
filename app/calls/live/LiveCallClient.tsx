@@ -17,7 +17,7 @@ import type { PollView, QuestionView } from "@/app/lib/calls/live-qa";
 const MAX_QUESTION = 280;
 
 type PublicResponse = { calls: PublicLive[]; pollSeconds: number };
-type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong">>;
+type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton">>;
 
 interface State {
     signedIn: boolean;
@@ -199,7 +199,7 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
                 </section>
             ) : (
                 <>
-                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} />}
+                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} />}
                     {live.crew && <CrewSection crew={live.crew} />}
                     <PresentSection present={live.present ?? []} stoppedBy={live.stoppedBy ?? []} />
                     <ItemsSection items={items} locked={live.itemsLocked ?? null} />
@@ -212,8 +212,11 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
     );
 }
 
+/** Refusal reason from /api/calls/live/updates to its message key; anything else shows the generic error. */
+const UPDATES_ERROR_KEYS: Record<string, string> = { disabled: "updatesDisabled", cap: "updatesCap", busy: "updatesBusy", empty: "updatesEmpty", "busy-elsewhere": "updatesElsewhere" };
+
 /** The Community Call run-of-show. Ticks are kept in this browser only (per call). */
-function HostChecklist({ sessionId, steps, closingSong }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null }) {
+function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean }) {
     const t = useTranslations("callsPage.live");
     const [song, setSong] = useState<"idle" | "busy" | "ok" | "error">("idle");
     const playSong = async () => {
@@ -223,6 +226,18 @@ function HostChecklist({ sessionId, steps, closingSong }: { sessionId: string; s
             setSong(res.ok ? "ok" : "error");
         } catch {
             setSong("error");
+        }
+    };
+    const [updates, setUpdates] = useState<{ state: "idle" | "busy" | "ok" | "error"; message?: string }>({ state: "idle" });
+    const playUpdates = async () => {
+        setUpdates({ state: "busy" });
+        try {
+            const res = await fetch("/api/calls/live/updates", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) });
+            const body = (await res.json().catch(() => ({}))) as { status?: string; error?: string };
+            if (res.ok) setUpdates({ state: "ok", message: body.status === "queued" ? t("updatesQueued") : t("updatesPlaying") });
+            else setUpdates({ state: "error", message: t(UPDATES_ERROR_KEYS[body.error ?? ""] ?? "updatesError") });
+        } catch {
+            setUpdates({ state: "error", message: t("updatesError") });
         }
     };
     const storageKey = `live-checklist:${sessionId}`;
@@ -262,10 +277,23 @@ function HostChecklist({ sessionId, steps, closingSong }: { sessionId: string; s
             {song === "error" && <span className="text-sm text-tomato-deep">{t("songError")}</span>}
         </span>
     ) : null;
+    // Metalhead's button sits on the step about updates / announcements, else at the top of the list.
+    const updatesMatch = steps.findIndex((st) => /metalhead|updates|announcement/i.test(`${st.step} ${st.note ?? ""}`));
+    const updatesStep = !updatesButton ? -2 : updatesMatch;
+    const updatesControl = updatesButton ? (
+        <span className="mt-2 flex flex-wrap items-center gap-3">
+            <button type="button" className={pillInk} onClick={playUpdates} disabled={updates.state === "busy"}>
+                {updates.state === "busy" ? t("updatesStarting") : t("playUpdates")}
+            </button>
+            {updates.state === "ok" && <span className="text-sm text-foreground/70">{updates.message}</span>}
+            {updates.state === "error" && <span className="text-sm text-tomato-deep">{updates.message}</span>}
+        </span>
+    ) : null;
     return (
         <section className={`${paperCard} min-w-0 p-5`} aria-labelledby="host-checklist-title">
             <h2 id="host-checklist-title" className="m-0 text-lg font-bold">{t("checklistTitle")}</h2>
             <p className="mt-1 mb-3 text-sm text-foreground/60">{t("checklistHint", { done: done.size, total: steps.length })}</p>
+            {updatesStep === -1 && <div className="mb-3">{updatesControl}</div>}
             <ol className="m-0 grid list-none gap-2 p-0">
                 {steps.map((s, i) => (
                     <li key={i} className="min-w-0">
@@ -277,6 +305,7 @@ function HostChecklist({ sessionId, steps, closingSong }: { sessionId: string; s
                                 {s.note && <span className="mt-0.5 block text-sm text-foreground/60 no-underline">{s.note}</span>}
                             </span>
                         </label>
+                        {i === updatesStep && <div className="pl-7">{updatesControl}</div>}
                         {i === songStep && <div className="pl-7">{songButton}</div>}
                     </li>
                 ))}

@@ -3140,7 +3140,7 @@ model CrewSession {
 
 // One spoken call-updates run (plans/metalhead-reads-updates.md): the claim, what was said (hash and
 // counts only, never the text) and how it ended. At most 3 non-skipped runs per call session.
-// trigger: command | auto | voice. status: queued | playing | paused | stopped | done | skipped.
+// trigger: command | auto | voice | button (the live-call host checklist). status: queued | playing | paused | stopped | done | skipped.
 model CallUpdatesRun {
   id           String   @id @default(cuid())
   sessionId    String
