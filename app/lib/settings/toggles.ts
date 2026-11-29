@@ -124,6 +124,9 @@ export const TOGGLES = {
   'defaultPfp.assignEnabled': { env: 'DEFAULT_PFP_ASSIGN_ENABLED', legacy: ON_WORDS },
   'pfp.outfitOverlayEnabled': { env: 'PFP_OUTFIT_OVERLAY_ENABLED', legacy: ON_WORDS },
   'portrait.enabled': { env: 'MAFIA_PORTRAIT_ENABLED', legacy: (raw) => raw === '1' },
+  // On unless the env var is an explicit off: weapon check after each portrait, and PizzaDAO PFPs sent as style references.
+  'portrait.weaponCheckEnabled': { env: 'MAFIA_PORTRAIT_WEAPON_CHECK_ENABLED', legacy: (raw) => !envKillsToggle(raw) },
+  'portrait.styleRefsEnabled': { env: 'MAFIA_PORTRAIT_STYLE_REFS_ENABLED', legacy: (raw) => !envKillsToggle(raw) },
   // Both on unless the env var is an explicit off (the kill switch).
   'jobs.verifyPosts': { env: 'JOBS_VERIFY_POSTS', legacy: (raw) => !envKillsToggle(raw) },
   'jobs.unverifiableJobsPayOnClick': { env: 'JOBS_UNVERIFIABLE_PAY_ON_CLICK', legacy: (raw) => !envKillsToggle(raw) },

@@ -54,9 +54,9 @@ function usePrefersReducedMotion(): boolean {
 //   6 (3100ms) CTAs lift into place
 const PHASE_TIMINGS = [200, 700, 1300, 1900, 2500, 3100];
 
-// AI portrait (plans/mafia-name-port.md, Phase 1). Generation takes ~5-15s, so
+// AI portrait (plans/mafia-name-port.md, Phase 1). Generation takes ~15-100s (style refs, a possible weapon redraw), so
 // the scene never waits on it: the seal shows its text until the portrait lands.
-const PORTRAIT_CLIENT_TIMEOUT_MS = 50_000;
+const PORTRAIT_CLIENT_TIMEOUT_MS = 140_000;
 
 type Portrait = {
   url: string | null;

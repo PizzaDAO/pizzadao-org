@@ -37,7 +37,8 @@ import { PortraitUnavailable, generatePortrait } from "@/app/lib/mafia-portrait/
 import { canonicalCrews, canonicalTurtles, portraitCacheKey } from "@/app/lib/mafia-portrait/prompt";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Refs, a possible weapon redraw and the weapon check can take 60 to 100s.
+export const maxDuration = 150;
 
 const DEFAULT_DAILY_CAP = 300;
 
@@ -202,11 +203,13 @@ export async function POST(req: Request) {
       code: info?.code,
     });
     const reason =
-      info?.name === "TimeoutError" || info?.name === "AbortError"
-        ? "timeout"
-        : e instanceof PortraitUnavailable && e.message.includes("upload")
-          ? "upload"
-          : "provider";
+      e instanceof PortraitUnavailable && e.message === "weapon"
+        ? "weapon"
+        : info?.name === "TimeoutError" || info?.name === "AbortError"
+          ? "timeout"
+          : e instanceof PortraitUnavailable && e.message.includes("upload")
+            ? "upload"
+            : "provider";
     recordActivationLater("portrait_failed", { discordId, actor, code: reason });
     return fallback("provider");
   }

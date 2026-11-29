@@ -148,6 +148,14 @@ describe("POST /api/mafia-portrait", () => {
     expect(generatePortrait).not.toHaveBeenCalled();
   });
 
+  it("a weapon hit returns the fallback and records code weapon", async () => {
+    generatePortrait.mockRejectedValue(new PortraitUnavailable("weapon"));
+    const res = await POST(body());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ fallback: true });
+    expect(recordLater).toHaveBeenCalledWith("portrait_failed", expect.objectContaining({ code: "weapon" }));
+  });
+
   it("provider failure returns the fallback and records it", async () => {
     generatePortrait.mockRejectedValue(new PortraitUnavailable("Portrait generation failed", { cause: new DOMException("t", "TimeoutError") }));
     const res = await POST(body());
