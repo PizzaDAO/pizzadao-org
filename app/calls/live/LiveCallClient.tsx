@@ -17,7 +17,7 @@ import type { PollView, QuestionView } from "@/app/lib/calls/live-qa";
 const MAX_QUESTION = 280;
 
 type PublicResponse = { calls: PublicLive[]; pollSeconds: number };
-type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton">>;
+type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton">>;
 
 interface State {
     signedIn: boolean;
@@ -199,7 +199,7 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
                 </section>
             ) : (
                 <>
-                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} />}
+                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
                     {live.crew && <CrewSection crew={live.crew} />}
                     <PresentSection present={live.present ?? []} stoppedBy={live.stoppedBy ?? []} />
                     <ItemsSection items={items} locked={live.itemsLocked ?? null} />
@@ -228,8 +228,34 @@ const UPDATES_ERROR_KEYS: Record<string, string> = {
     "script-error": "updatesFailed",
 };
 
+interface UpdatesPreview {
+    kind: "script" | "none";
+    text?: string;
+    estSeconds?: number;
+    ready?: number;
+    total?: number;
+    audio?: Array<{ label: string; url: string }>;
+}
+
+/** The script Metalhead would read (text, how much audio is ready, and the ready clips). Never triggers any audio generation. */
+function UpdatesPreviewPanel({ state, data }: { state: "idle" | "busy" | "error"; data?: UpdatesPreview }) {
+    const t = useTranslations("callsPage.live");
+    if (state === "busy") return <p className="mt-2 text-sm text-foreground/60">{t("previewLoading")}</p>;
+    if (state === "error" || !data) return <p className="mt-2 text-sm text-tomato-deep">{t("previewError")}</p>;
+    if (data.kind === "none") return <p className="mt-2 text-sm text-foreground/70">{t("updatesEmpty")}</p>;
+    return (
+        <div className="mt-2 grid gap-2 rounded-lg border border-foreground/10 p-3 text-sm">
+            <p className="m-0 text-foreground/60">{t("previewMeta", { seconds: data.estSeconds ?? 0, ready: data.ready ?? 0, total: data.total ?? 0 })}</p>
+            <p className="m-0 whitespace-pre-line">{data.text}</p>
+            {(data.audio ?? []).map((a) => (
+                <audio key={a.label} controls preload="none" src={a.url} aria-label={a.label} className="w-full" />
+            ))}
+        </div>
+    );
+}
+
 /** The Community Call run-of-show. Ticks are kept in this browser only (per call). */
-function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean }) {
+function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; crewId: string | null; day: string }) {
     const t = useTranslations("callsPage.live");
     const [song, setSong] = useState<"idle" | "busy" | "ok" | "error">("idle");
     const playSong = async () => {
@@ -251,6 +277,33 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessi
             else setUpdates({ state: "error", message: t(UPDATES_ERROR_KEYS[body.error ?? ""] ?? "updatesError") });
         } catch {
             setUpdates({ state: "error", message: t("updatesError") });
+        }
+    };
+    const [schedule, setSchedule] = useState<{ state: "idle" | "busy" | "ok" | "error"; message?: string }>({ state: "idle" });
+    const postSchedule = async () => {
+        setSchedule({ state: "busy" });
+        try {
+            const res = await fetch("/api/calls/live/schedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) });
+            const body = (await res.json().catch(() => ({}))) as { error?: string };
+            if (res.ok) setSchedule({ state: "ok", message: t("schedulePosted") });
+            else setSchedule({ state: "error", message: t(body.error === "empty" ? "scheduleEmpty" : body.error === "preview" ? "updatesPreview" : "scheduleError") });
+        } catch {
+            setSchedule({ state: "error", message: t("scheduleError") });
+        }
+    };
+    const scheduleAgain = () => {
+        if (window.confirm(t("scheduleAgainConfirm"))) void postSchedule();
+    };
+    const [preview, setPreview] = useState<{ open: boolean; state: "idle" | "busy" | "error"; data?: UpdatesPreview }>({ open: false, state: "idle" });
+    const togglePreview = async () => {
+        if (preview.open) return setPreview((p) => ({ ...p, open: false }));
+        setPreview({ open: true, state: "busy" });
+        try {
+            const res = await fetch(`/api/calls/updates/preview?crew=${encodeURIComponent(crewId ?? "")}&day=${day}`, { cache: "no-store" });
+            if (!res.ok) throw new Error(String(res.status));
+            setPreview({ open: true, state: "idle", data: (await res.json()) as UpdatesPreview });
+        } catch {
+            setPreview({ open: true, state: "error" });
         }
     };
     const storageKey = `live-checklist:${sessionId}`;
@@ -316,11 +369,46 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessi
             )}
         </span>
     ) : null;
+    // The script preview (text, readiness, ready clips) sits with the play button; it never starts any audio generation.
+    const previewControl = updatesButton ? (
+        <div>
+            <button type="button" className="mt-2 cursor-pointer border-0 bg-transparent p-0 text-sm text-foreground/60 underline" onClick={togglePreview} aria-expanded={preview.open}>
+                {preview.open ? t("previewHide") : t("previewShow")}
+            </button>
+            {preview.open && <UpdatesPreviewPanel state={preview.state} data={preview.data} />}
+        </div>
+    ) : null;
+    // The calendar button sits on the step about the calendar (never shown without one).
+    const scheduleStep = scheduleButton ? steps.findIndex((st) => /calendar/i.test(st.step)) : -1;
+    const scheduleControl = (
+        <span className="mt-2 flex flex-wrap items-center gap-3">
+            {schedule.state === "ok" ? (
+                <>
+                    <span className="text-sm text-foreground/70">{schedule.message}</span>
+                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-sm text-foreground/60 underline" onClick={scheduleAgain}>
+                        {t("scheduleAgain")}
+                    </button>
+                </>
+            ) : (
+                <>
+                    <button type="button" className={pillInk} onClick={postSchedule} disabled={schedule.state === "busy"}>
+                        {schedule.state === "busy" ? t("scheduleStarting") : t("postSchedule")}
+                    </button>
+                    {schedule.state === "error" && <span className="text-sm text-tomato-deep">{schedule.message}</span>}
+                </>
+            )}
+        </span>
+    );
     return (
         <section className={`${paperCard} min-w-0 p-5`} aria-labelledby="host-checklist-title">
             <h2 id="host-checklist-title" className="m-0 text-lg font-bold">{t("checklistTitle")}</h2>
             <p className="mt-1 mb-3 text-sm text-foreground/60">{t("checklistHint", { done: done.size, total: steps.length })}</p>
-            {updatesStep === -1 && <div className="mb-3">{updatesControl}</div>}
+            {updatesStep === -1 && (
+                <div className="mb-3">
+                    {updatesControl}
+                    {previewControl}
+                </div>
+            )}
             <ol className="m-0 grid list-none gap-2 p-0">
                 {steps.map((s, i) => (
                     <li key={i} className="min-w-0">
@@ -332,7 +420,13 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessi
                                 {s.note && <span className="mt-0.5 block text-sm text-foreground/60 no-underline">{s.note}</span>}
                             </span>
                         </label>
-                        {i === updatesStep && <div className="pl-7">{updatesControl}</div>}
+                        {i === updatesStep && (
+                            <div className="pl-7">
+                                {updatesControl}
+                                {previewControl}
+                            </div>
+                        )}
+                        {i === scheduleStep && <div className="pl-7">{scheduleControl}</div>}
                         {i === songStep && <div className="pl-7">{songButton}</div>}
                     </li>
                 ))}

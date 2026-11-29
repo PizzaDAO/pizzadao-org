@@ -44,12 +44,27 @@ export interface TtsDeps {
   now: () => Date
 }
 
-/** The cache key: the date folder (for cleanup) and a hash of everything that changes the audio. */
-export function clipKey(text: string, v: Voice, now: Date): string {
-  const hash = createHash('sha256')
+/** The hash part of a clip's key: everything that changes the audio. */
+export function clipHash(text: string, v: Voice): string {
+  return createHash('sha256')
     .update([text, v.voice, v.model ?? TTS_MODEL, v.instructions].join('\u0000'))
     .digest('hex')
-  return `call-updates/${now.toISOString().slice(0, 10)}/${hash}.ogg`
+}
+
+/** The cache key: the date folder (for cleanup) and a hash of everything that changes the audio. */
+export function clipKey(text: string, v: Voice, now: Date, day?: string): string {
+  return `call-updates/${day ?? now.toISOString().slice(0, 10)}/${clipHash(text, v)}.ogg`
+}
+
+/** A yyyy-mm-dd folder name: anything else is ignored (the key must stay under call-updates/). */
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+export const validDay = (day: string | undefined): string | undefined => (day && DAY_RE.test(day) ? day : undefined)
+
+/** Folders to look in for a clip, in order: the call's day (when given), then today. New clips go in the first. */
+export function clipFolders(now: Date, day?: string): string[] {
+  const today = now.toISOString().slice(0, 10)
+  const d = validDay(day)
+  return d && d !== today ? [d, today] : [d ?? today]
 }
 
 export function defaultSynth(apiKey: string, fetchImpl: typeof fetch = fetch, format: 'opus' | 'mp3' = 'opus') {
@@ -82,22 +97,36 @@ export function defaultTtsDeps(env: Record<string, string | undefined> = process
 /**
  * Render one clip per section (parallel, cached) and return presigned URLs in order. Throws when any
  * clip fails: half an update is worse than none.
+ *
+ * `day` is the call's scheduled-start day (yyyy-mm-dd, UTC): a clip rendered ahead of time lives in that
+ * folder whatever day it was rendered, so it is found again on the day. Lookup order is the call's day,
+ * then today; a clip found in neither is rendered into the call's day (else today).
  */
 export async function renderClips(
   sections: ReadonlyArray<{ label: string; text: string }>,
   voice: Voice,
   deps: TtsDeps = defaultTtsDeps(),
+  opts: { day?: string } = {},
 ): Promise<{ clips: ClipUrl[]; generated: number; cached: number }> {
   const v: Required<Voice> = { voice: voice.voice, instructions: voice.instructions, model: voice.model ?? TTS_MODEL }
   const now = deps.now()
+  const folders = clipFolders(now, opts.day)
   let generated = 0
   let cached = 0
   const clips = await Promise.all(
     sections.map(async (s) => {
       const text = s.text.slice(0, MAX_CLIP_CHARS)
-      const key = clipKey(text, v, now)
-      if (await deps.exists(key)) cached++
+      let key = ''
+      for (const f of folders) {
+        const k = clipKey(text, v, now, f)
+        if (await deps.exists(k)) {
+          key = k
+          break
+        }
+      }
+      if (key) cached++
       else {
+        key = clipKey(text, v, now, folders[0])
         const bytes = await deps.synth(text, v)
         if (bytes.byteLength === 0) throw new Error('Empty audio from the voice provider')
         await deps.put(key, bytes, 'audio/ogg')
@@ -107,4 +136,31 @@ export async function renderClips(
     }),
   )
   return { clips, generated, cached }
+}
+
+/**
+ * Which clips already exist, and presigned URLs for those only. Never synthesizes: a preview must not
+ * spend text-to-speech money. A storage failure reads as "not ready".
+ */
+export async function inspectClips(
+  sections: ReadonlyArray<{ label: string; text: string }>,
+  voice: Voice,
+  deps: Pick<TtsDeps, 'exists' | 'sign' | 'now'> = defaultTtsDeps(),
+  opts: { day?: string } = {},
+): Promise<{ ready: number; total: number; audio: ClipUrl[] }> {
+  const v: Required<Voice> = { voice: voice.voice, instructions: voice.instructions, model: voice.model ?? TTS_MODEL }
+  const now = deps.now()
+  const folders = clipFolders(now, opts.day)
+  const found = await Promise.all(
+    sections.map(async (s) => {
+      const text = s.text.slice(0, MAX_CLIP_CHARS)
+      for (const f of folders) {
+        const k = clipKey(text, v, now, f)
+        if (await deps.exists(k).catch(() => false)) return { label: s.label, url: await deps.sign(k, SIGNED_URL_TTL_SEC).catch(() => '') }
+      }
+      return null
+    }),
+  )
+  const audio = found.filter((x): x is ClipUrl => !!x && !!x.url)
+  return { ready: audio.length, total: sections.length, audio }
 }

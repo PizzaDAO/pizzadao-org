@@ -23,6 +23,7 @@ import { loadCrewContext, type CrewContext } from './crew-context'
 import { resolvePfpUrlsAsync } from '@/app/lib/pfp'
 import { DEFAULT_PFP_URL } from '@/app/lib/pfp-default'
 import { updatesEnabled } from '@/app/lib/call-updates/run'
+import { resolveToggle } from '@/app/lib/settings/toggles'
 
 export interface PublicLive {
   /** The recorder session id: actions and cursors name the call they are for. */
@@ -110,6 +111,8 @@ export interface MemberCall extends PublicLive {
   closingSong: string | null
   /** Hosts with a checklist, when call updates are switched on: shows the "play Metalhead's updates" button. */
   updatesButton: boolean
+  /** Hosts with a checklist, when the calendar button is switched on: shows "post this week's crew calls in the call chat". */
+  scheduleButton: boolean
 }
 
 export interface MemberLive {
@@ -264,6 +267,7 @@ export async function memberLiveView(
         hostChecklist: access.checklist ? hostChecklistFor(s.crewId, settings) : null,
         closingSong: access.host && hostChecklistFor(s.crewId, settings) ? settings.get('calls.closingSongCrew').trim() || null : null,
         updatesButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env),
+        scheduleButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env) && resolveToggle('calls.updatesScheduleChatEnabled', settings, process.env),
       }
     }),
   )

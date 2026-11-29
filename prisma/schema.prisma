@@ -1900,6 +1900,23 @@ model CallAgendaPost {
   @@index([crewId, startsAt])
 }
 
+// One-time notices Metalhead's call updates post (plans/garlic-48812.md, phase 3). kind 'review-nudge':
+// the day-before reminder in the private capo review channel when a crew's newest call is still in
+// review. Claimed (unique kind + event + occurrence) before posting so a repeated cron run never double-posts.
+model CallUpdatesNotice {
+  id        String   @id @default(cuid())
+  kind      String
+  eventId   String // Discord scheduled event id
+  startsAt  DateTime // the occurrence start
+  crewId    String
+  channelId String
+  messageId String?
+  createdAt DateTime @default(now())
+
+  @@unique([kind, eventId, startsAt])
+  @@index([crewId, startsAt])
+}
+
 // Proposed crew task changes from a call (plans/post-call-agenda-updates.md, ask 2). Nothing changes a
 // task until a crew lead or admin applies it. kind: CREATE | UPDATE | DONE | RETIRE.
 // status: PENDING | APPLIED | DISMISSED | STALE | UNDONE (an applied retire that was undone).
