@@ -213,7 +213,20 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
 }
 
 /** Refusal reason from /api/calls/live/updates to its message key; anything else shows the generic error. */
-const UPDATES_ERROR_KEYS: Record<string, string> = { disabled: "updatesDisabled", cap: "updatesCap", busy: "updatesBusy", empty: "updatesEmpty", "busy-elsewhere": "updatesElsewhere" };
+const UPDATES_ERROR_KEYS: Record<string, string> = {
+    disabled: "updatesDisabled",
+    cap: "updatesCap",
+    empty: "updatesEmpty",
+    "busy-elsewhere": "updatesElsewhere",
+    preview: "updatesPreview",
+    hidden: "updatesHidden",
+    "crew-unknown": "updatesCrewUnknown",
+    excluded: "updatesNone",
+    "filter-unreadable": "updatesNone",
+    "tts-failed": "updatesFailed",
+    "speaker-error": "updatesFailed",
+    "script-error": "updatesFailed",
+};
 
 /** The Community Call run-of-show. Ticks are kept in this browser only (per call). */
 function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean }) {
@@ -278,15 +291,29 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton }: { sessi
         </span>
     ) : null;
     // Metalhead's button sits on the step about updates / announcements, else at the top of the list.
-    const updatesMatch = steps.findIndex((st) => /metalhead|updates|announcement/i.test(`${st.step} ${st.note ?? ""}`));
+    const updatesMatch = steps.findIndex((st) => /crew updates|metalhead('s)? updates|\bupdates\b/i.test(st.step));
     const updatesStep = !updatesButton ? -2 : updatesMatch;
+    // After a start the button stays off (a second click would burn another of the call's runs); "Play again" asks first.
+    const playAgain = () => {
+        if (window.confirm(t("updatesAgainConfirm"))) void playUpdates();
+    };
     const updatesControl = updatesButton ? (
         <span className="mt-2 flex flex-wrap items-center gap-3">
-            <button type="button" className={pillInk} onClick={playUpdates} disabled={updates.state === "busy"}>
-                {updates.state === "busy" ? t("updatesStarting") : t("playUpdates")}
-            </button>
-            {updates.state === "ok" && <span className="text-sm text-foreground/70">{updates.message}</span>}
-            {updates.state === "error" && <span className="text-sm text-tomato-deep">{updates.message}</span>}
+            {updates.state === "ok" ? (
+                <>
+                    <span className="text-sm text-foreground/70">{updates.message}</span>
+                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-sm text-foreground/60 underline" onClick={playAgain}>
+                        {t("updatesAgain")}
+                    </button>
+                </>
+            ) : (
+                <>
+                    <button type="button" className={pillInk} onClick={playUpdates} disabled={updates.state === "busy"}>
+                        {updates.state === "busy" ? t("updatesStarting") : t("playUpdates")}
+                    </button>
+                    {updates.state === "error" && <span className="text-sm text-tomato-deep">{updates.message}</span>}
+                </>
+            )}
         </span>
     ) : null;
     return (

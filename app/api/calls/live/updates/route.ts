@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 const noStore = { 'Cache-Control': 'no-store' }
 const bodySchema = z.object({ sessionId: z.string().min(1).max(120) })
 /** Refusals that are the caller's to retry or the call's state; anything else is a failure on our side. */
-const REFUSAL_STATUS: Record<string, number> = { disabled: 409, hidden: 409, preview: 409, cap: 429, busy: 429, 'crew-unknown': 409, excluded: 409, 'filter-unreadable': 409, empty: 409, 'busy-elsewhere': 409 }
+const REFUSAL_STATUS: Record<string, number> = { disabled: 409, hidden: 409, preview: 409, cap: 429, 'crew-unknown': 409, excluded: 409, 'filter-unreadable': 409, empty: 409, 'busy-elsewhere': 409 }
 
 /** POST /api/calls/live/updates: a live host has Metalhead play the call's updates (the button twin of /metalhead updates). */
 export const POST = withErrorHandling(async (request: Request) => {

@@ -34,6 +34,12 @@ describe('POST /api/calls/live/updates', () => {
     expect((await POST(post({}))).status).toBe(400)
     expect(startUpdates).not.toHaveBeenCalled()
   })
+  it('rejects a non-JSON body (415) and a cross-origin request (403)', async () => {
+    const plain = new Request('http://x/api/calls/live/updates', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' })
+    expect((await POST(plain)).status).toBe(415)
+    expect((await POST(post({ sessionId: 'evt-1' }, { origin: 'https://evil.example', host: 'x' }))).status).toBe(403)
+    expect(startUpdates).not.toHaveBeenCalled()
+  })
   it('refuses non-hosts', async () => {
     liveAccess.mockResolvedValue({ host: false })
     expect((await POST(post({ sessionId: 'evt-1' }))).status).toBe(403)
@@ -60,7 +66,7 @@ describe('POST /api/calls/live/updates', () => {
     expect(await (await POST(post({ sessionId: 'evt-1' }))).json()).toEqual({ ok: true, status: 'queued', estSeconds: null })
   })
   it('maps refusal reasons to statuses', async () => {
-    for (const [reason, status] of [['disabled', 409], ['cap', 429], ['busy', 429], ['empty', 409], ['busy-elsewhere', 409], ['tts-failed', 502]] as const) {
+    for (const [reason, status] of [['disabled', 409], ['cap', 429], ['preview', 409], ['hidden', 409], ['empty', 409], ['busy-elsewhere', 409], ['tts-failed', 502]] as const) {
       startUpdates.mockResolvedValue({ status: 'skipped', reason })
       const res = await POST(post({ sessionId: 'evt-1' }))
       expect(res.status).toBe(status)
