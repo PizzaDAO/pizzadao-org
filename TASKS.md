@@ -16,7 +16,7 @@ Imported from the project Google Sheet on 2026-10-04; this file is now the sourc
 | pineapple-71302 | add a email claiming system for memebes to claim a unique pizzadao emails | todo | P3 |  |  |  | plans/pineapple-71302-pizzadao-emails.md |  | 2026-10-17: on hold, not yet (Snax); 2026-11-21: only members level 8+ can claim |
 | neapolitan-96018 | Crew page with start crew call button | review | P2 |  | Snax | crews | plans/neapolitan-96018.md | #466 | moved back from Done 2026-11-14: no evidence it shipped |
 | discord-guild-channels-timeout | Discord: GET /guilds/{id}/channels times out in prod | review | P2 |  |  |  |  | #460 | found in plans/diavola-24729.md: GET /guilds/{id}/channels times out in prod; blanks public channel names on profiles and recaps |
-| garlic-48812 | Metalhead's call updates are current and cover the week (honest last call, crew calls this week, calendar button, review nudge, pre-rendered audio and preview) | review | P2 |  | Snax | crews | plans/garlic-48812.md | PR_NUM | everything off by default behind settings; adds one table (CallUpdatesNotice), migration NOT applied to prod |
+| garlic-48812 | Metalhead's call updates are current and cover the week (honest last call, crew calls this week, calendar button, review nudge, pre-rendered audio and preview) | review | P2 |  | Snax | crews | plans/garlic-48812.md | #482 | everything off by default behind settings; adds one table (CallUpdatesNotice), migration NOT applied to prod |
 
 ## Done
 
