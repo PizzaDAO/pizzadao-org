@@ -11,6 +11,22 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const MAX_LIST = 30
+const MAX_ITEMS = 40
+const MAX_DETAILS = 20
+const MAX_DETAIL_CHARS = 200
+
+/** Optional v2 fields (action-extract.ts): kept when well-formed, dropped otherwise. details are capped at 20 x 200 characters. */
+function v2Fields(r: { details?: unknown; atMs?: unknown; kind?: unknown; confidence?: unknown }) {
+  const details = Array.isArray(r.details)
+    ? r.details.filter((d): d is string => typeof d === 'string').map((d) => d.replace(/\s+/g, ' ').trim().slice(0, MAX_DETAIL_CHARS)).filter(Boolean).slice(0, MAX_DETAILS)
+    : []
+  return {
+    ...(details.length ? { details } : {}),
+    ...(typeof r.atMs === 'number' && Number.isFinite(r.atMs) && r.atMs >= 0 && r.atMs <= 86_400_000 ? { atMs: Math.round(r.atMs) } : {}),
+    ...(r.kind === 'task' || r.kind === 'build' ? { kind: r.kind } : {}),
+    ...(r.confidence === 'high' || r.confidence === 'medium' || r.confidence === 'low' ? { confidence: r.confidence } : {}),
+  }
+}
 
 function text(v: unknown, name: string, max: number): string | null {
   if (v === null) return null
@@ -24,19 +40,19 @@ function parseTextEdit(body: Record<string, unknown>): RecordingTextEdit {
   if ('title' in body && body.title !== undefined) edit.title = text(body.title, 'title', 200)
   if ('summary' in body && body.summary !== undefined) edit.summary = text(body.summary, 'summary', 20000)
   if (body.actionItems !== undefined) {
-    if (!Array.isArray(body.actionItems) || body.actionItems.length > MAX_LIST) throw new ValidationError(`actionItems must be an array of up to ${MAX_LIST}`)
+    if (!Array.isArray(body.actionItems) || body.actionItems.length > MAX_ITEMS) throw new ValidationError(`actionItems must be an array of up to ${MAX_ITEMS}`)
     edit.actionItems = body.actionItems
       .map((raw, i) => {
-        const r = (raw ?? {}) as { text?: unknown; owner?: unknown; suggestedBy?: unknown; done?: unknown; evidence?: unknown; key?: unknown }
+        const r = (raw ?? {}) as { text?: unknown; owner?: unknown; suggestedBy?: unknown; done?: unknown; evidence?: unknown; key?: unknown; details?: unknown; atMs?: unknown; kind?: unknown; confidence?: unknown }
         const t = text(r.text ?? null, `actionItems[${i}].text`, 500)
         const owner = r.owner == null ? null : text(r.owner, `actionItems[${i}].owner`, 100)
         const suggestedBy = r.suggestedBy == null ? null : text(r.suggestedBy, `actionItems[${i}].suggestedBy`, 100)
         const evidence = parseEvidenceStrict(r.evidence, `actionItems[${i}].evidence`, (m) => { throw new ValidationError(m) })
         // Optional; only a well-formed key is passed on, and the server keeps it only when the call already had it.
         const key = typeof r.key === 'string' && ACTION_KEY_RE.test(r.key) ? r.key : null
-        return t ? { text: t, ...(owner ? { owner } : {}), ...(suggestedBy ? { suggestedBy } : {}), ...(r.done === true ? { done: true } : {}), ...(evidence.length ? { evidence } : {}), ...(key ? { key } : {}) } : null
+        return t ? { text: t, ...(owner ? { owner } : {}), ...(suggestedBy ? { suggestedBy } : {}), ...(r.done === true ? { done: true } : {}), ...(evidence.length ? { evidence } : {}), ...(key ? { key } : {}), ...v2Fields(r) } : null
       })
-      .filter((x): x is { text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Evidence[]; key?: string } => !!x)
+      .filter((x): x is { text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Evidence[]; key?: string; details?: string[]; atMs?: number; kind?: 'task' | 'build'; confidence?: 'high' | 'medium' | 'low' } => !!x)
   }
   if (body.chapters !== undefined) {
     if (!Array.isArray(body.chapters) || body.chapters.length > MAX_LIST) throw new ValidationError(`chapters must be an array of up to ${MAX_LIST}`)

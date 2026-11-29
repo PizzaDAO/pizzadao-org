@@ -16,6 +16,7 @@ Imported from the project Google Sheet on 2026-10-04; this file is now the sourc
 | pineapple-71302 | add a email claiming system for memebes to claim a unique pizzadao emails | todo | P3 |  |  |  | plans/pineapple-71302-pizzadao-emails.md |  | 2026-10-17: on hold, not yet (Snax); 2026-11-21: only members level 8+ can claim |
 | neapolitan-96018 | Crew page with start crew call button | review | P2 |  | Snax | crews | plans/neapolitan-96018.md | #466 | moved back from Done 2026-11-14: no evidence it shipped |
 | discord-guild-channels-timeout | Discord: GET /guilds/{id}/channels times out in prod | review | P2 |  |  |  |  | #460 | found in plans/diavola-24729.md: GET /guilds/{id}/channels times out in prod; blanks public channel names on profiles and recaps |
+| olive-55290 | Better action-item extraction from the full call transcript: complete lists, suggestedBy filled, no double processing | review | P2 |  |  | calls | plans/olive-55290.md | PRNUM | all behind settings, off by default: calls.actionItemsRulesEnabled (stricter rules) and calls.actionExtractEnabled (two-pass extraction); no migration |
 
 ## Done
 

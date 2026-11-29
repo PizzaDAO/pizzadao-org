@@ -9,7 +9,10 @@ import { resolveCrewForEvent, type CrewRef } from './crew-map'
 import type { IngestPayload, TranscriptSegment } from './ingest-schema'
 import { chatOnlyAuthors, mergeChat, publicChatText, segmentKey } from './chat'
 import { buildSpeakerNames, DEFAULT_SUMMARY_BUDGET_MS, generateCallSummary } from './summarize'
-import { mergeLiveActionItems } from './live-items'
+import { mergeLiveActionItems, visibleLiveItems } from './live-items'
+import { actionRulesConfigFrom } from './action-rules'
+import { DEFAULT_EXTRACT_BUDGET_MS, MIN_EXTRACT_MS, defaultRunner, extractActionItems, extractModel, type ExtractedItem } from './action-extract'
+import { loadSettings } from '@/app/lib/settings'
 import { resolveMemberNames } from './live-members'
 import { assignActionKeys } from './action-keys'
 import { readEvidence } from './evidence'
@@ -355,11 +358,15 @@ export async function generateAndStoreSummaryResult(id: string, opts: SummaryOpt
   // Claim an attempt BEFORE the model call: if the function is killed mid-call, the attempt is still counted and the sweep cannot loop forever.
   await prisma.callRecording.updateMany({ where: { id, summary: null, summaryEditedAt: null }, data: { summaryAttempts: { increment: 1 } } }).catch(() => {})
   try {
-    const out = await generateCallSummary(segments, buildSpeakerNames(rec.speakers, segments), undefined, { budgetMs: opts.budgetMs ?? DEFAULT_SUMMARY_BUDGET_MS, language: rec.transcriptLanguage })
+    const budgetMs = opts.budgetMs ?? DEFAULT_SUMMARY_BUDGET_MS
+    const began = Date.now()
+    const out = await generateCallSummary(segments, buildSpeakerNames(rec.speakers, segments), undefined, { budgetMs, language: rec.transcriptLanguage })
+    // calls.actionExtractEnabled: the two-pass extraction replaces the summary's items; any failure keeps them.
+    const extracted = await extractV2Items(rec, segments, budgetMs - (Date.now() - began))
     const data = {
       title: out.title,
       summary: out.summary,
-      actionItems: assignActionKeys(rec.actionItems, carryDone(rec.actionItems, await withLiveItems(out.actionItems, rec.sessionId, segments, rec.redactedSpeakerIds, buildSpeakerNames(rec.speakers, segments)))) as unknown as Prisma.InputJsonValue,
+      actionItems: assignActionKeys(rec.actionItems, carryDone(rec.actionItems, extracted ?? (await withLiveItems(out.actionItems, rec.sessionId, segments, rec.redactedSpeakerIds, buildSpeakerNames(rec.speakers, segments))))) as unknown as Prisma.InputJsonValue,
       chapters: out.chapters as unknown as Prisma.InputJsonValue,
       status: 'IN_REVIEW' as const,
       publishedAt: null,
@@ -394,6 +401,49 @@ export async function generateAndStoreSummaryResult(id: string, opts: SummaryOpt
       .catch(() => {})
     await toReview()
     return 'failed'
+  }
+}
+
+/**
+ * The two-pass action items (action-extract.ts) when `calls.actionExtractEnabled` is on, else null. Also null
+ * (and logged, never an error on the row) when it fails, times out or has too little time left, so the
+ * caller keeps the summary's own items. `leftMs` is what remains of the surrounding time budget.
+ */
+export async function extractV2Items(
+  rec: { sessionId: string | null; redactedSpeakerIds: string[] | null; transcriptLanguage: string | null; speakers: Array<{ discordId: string; displayName: string | null }> },
+  segments: TranscriptSegment[],
+  leftMs: number,
+): Promise<ExtractedItem[] | null> {
+  try {
+    const settings = await loadSettings()
+    const config = actionRulesConfigFrom(settings)
+    if (!config.v2) return null
+    if (leftMs < MIN_EXTRACT_MS) {
+      console.warn('[calls/actions] v2 skipped: not enough time left')
+      return null
+    }
+    const names = buildSpeakerNames(rec.speakers, segments)
+    let live: Array<{ text: string; owner: string | null; speakerIds: string[] }> = []
+    if (rec.sessionId) {
+      const rows = await prisma.callLiveItem.findMany({
+        where: { sessionId: rec.sessionId },
+        orderBy: { createdAt: 'asc' },
+        select: { text: true, owner: true, source: true, speakerIds: true, messageId: true, startMs: true, endMs: true },
+      })
+      live = visibleLiveItems(rows, segments, rec.redactedSpeakerIds).map((l) => ({ text: l.text, owner: l.owner, speakerIds: l.speakerIds }))
+    }
+    const budget = Math.min(DEFAULT_EXTRACT_BUDGET_MS, leftMs)
+    const deadline = Date.now() + budget
+    const result = await extractActionItems({ segments, names, live, language: rec.transcriptLanguage, config, settings }, defaultRunner(extractModel(config, settings), process.env, deadline), Date.now, deadline)
+    if (result.items.length === 0 && segments.length > 0) {
+      console.warn('[calls/actions] v2 returned no items; keeping the summary items')
+      return null
+    }
+    console.log(`[calls/actions] v2 ok: ${result.items.length} items from ${result.candidates} candidates, ${result.dropped.length} not merged`)
+    return result.items
+  } catch (err) {
+    console.warn('[calls/actions] v2 failed:', err instanceof Error ? err.message : err)
+    return null
   }
 }
 
@@ -490,7 +540,7 @@ export async function unpublishRecording(id: string, reviewerDiscordId: string, 
 export interface RecordingTextEdit {
   title?: string | null
   summary?: string | null
-  actionItems?: Array<{ text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string }>
+  actionItems?: Array<{ text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string; details?: string[]; atMs?: number; kind?: 'task' | 'build'; confidence?: 'high' | 'medium' | 'low' }>
   chapters?: Array<{ startMs: number; title: string }>
 }
 

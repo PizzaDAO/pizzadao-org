@@ -6,6 +6,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { EVERYONE_OWNER } from "@/app/lib/calls/action-rules";
 import { getLocale, getTranslations } from "next-intl/server";
 import { callDateTimeFormat } from "@/app/lib/calls/format-call-time";
 import { getSession } from "@/app/lib/session";
@@ -94,7 +95,7 @@ export default async function AdminCallDetailPage({ params }: { params: Promise<
     const labelsNewerThanSummary =
         imported && !!rec.speakerLabelsUpdatedAt && !!rec.summary && rec.speakerLabelsUpdatedAt.getTime() > Math.max(rec.summaryGeneratedAt?.getTime() ?? 0, rec.summaryEditedAt?.getTime() ?? 0);
     const canLabel = imported && rec.status !== "REJECTED" && rec.status !== "PROCESSING";
-    const actionItems = (Array.isArray(rec.actionItems) ? rec.actionItems : []) as Array<{ text?: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string }>;
+    const actionItems = (Array.isArray(rec.actionItems) ? rec.actionItems : []) as Array<{ text?: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string; details?: string[]; atMs?: number; kind?: "task" | "build"; confidence?: "high" | "medium" | "low" }>;
     const chapters = (Array.isArray(rec.chapters) ? rec.chapters : []) as Array<{ startMs?: number; title?: string }>;
     // Preview of the Discord recap that publishing triggers (text from the saved title/summary/action items).
     const postFilter = holdFilter;
@@ -369,7 +370,7 @@ export default async function AdminCallDetailPage({ params }: { params: Promise<
                                 status={rec.status}
                                 initialTitle={rec.title ?? ""}
                                 initialSummary={rec.summary ?? ""}
-                                initialActionItems={actionItems.filter((i): i is { text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string } => !!i.text)}
+                                initialActionItems={actionItems.filter((i): i is { text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string; details?: string[]; atMs?: number; kind?: "task" | "build"; confidence?: "high" | "medium" | "low" } => !!i.text)}
                                 initialChapters={chapters.filter((c): c is { startMs: number; title: string } => !!c.title && typeof c.startMs === "number")}
                                 followUpStates={followUpStates}
                                 publishBlocked={capoPublishBlocked ? t("capoPublishBlocked") : undefined}
@@ -450,8 +451,20 @@ export default async function AdminCallDetailPage({ params }: { params: Promise<
                                     {item.done ? readEvidence(item.evidence).map((e) => (
                                         <a key={e.url} href={e.url} target="_blank" rel="noopener noreferrer" className="ml-2 text-xs underline">{e.label}</a>
                                     )) : null}
-                                    {item.owner ? <span className="text-foreground/60"> ({item.owner})</span> : null}
+                                    {item.owner ? <span className="text-foreground/60"> ({item.owner === EVERYONE_OWNER ? t("ownerEveryone") : item.owner})</span> : null}
                                     {item.suggestedBy ? <span className="text-foreground/60"> {"\u2014"} {t("suggestedBy", { name: item.suggestedBy })}</span> : null}
+                                    {item.kind === "build" ? <span className="ml-2 rounded bg-foreground/10 px-1.5 py-0.5 text-xs">{t("needsBuilder")}</span> : null}
+                                    {item.confidence === "low" || item.confidence === "medium" ? <span className="ml-2 text-xs text-foreground/60">{t(item.confidence === "low" ? "confidenceLow" : "confidenceMedium")}</span> : null}
+                                    {Array.isArray(item.details) && item.details.length > 0 ? (
+                                        <details className="mt-1">
+                                            <summary className="cursor-pointer text-sm text-foreground/60">{t("detailsCount", { count: item.details.length })}</summary>
+                                            <ul className="m-0 mt-1 pl-5 grid gap-0.5 text-sm">
+                                                {item.details.map((d, j) => (
+                                                    <li key={j}>{d}</li>
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    ) : null}
                                 </li>
                             ))}
                         </ul>

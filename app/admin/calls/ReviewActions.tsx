@@ -53,6 +53,11 @@ export interface ActionItem {
     evidence?: Evidence[];
     /** Stable id of the stored item (set by the server). The editor never shows it; it is sent back so a reworded item keeps its follow-up links. */
     key?: string;
+    /** From the two-pass extraction (action-extract.ts). The editor never shows them; attachKeys puts them back so a save keeps them. */
+    details?: string[];
+    atMs?: number;
+    kind?: "task" | "build";
+    confidence?: "high" | "medium" | "low";
 }
 export interface Chapter {
     startMs: number;
@@ -69,6 +74,8 @@ function clock(ms: number): string {
 }
 
 export const MAX_LIST = 30;
+/** Action items: the two-pass extraction (calls.actionExtractEnabled) can store up to 40. */
+export const MAX_ACTION_ITEMS = 40;
 
 const BY = "by: ";
 /** A done item's line starts with this marker in the editor; the checkbox under the box toggles it. */
@@ -146,7 +153,8 @@ export function attachKeys(parsed: ActionItem[], initial: ActionItem[]): ActionI
         const cand = here?.key && !used.has(here.key) && norm(here.text) === norm(p.text) ? here : initial.find((x) => x.key && !used.has(x.key) && norm(x.text) === norm(p.text));
         if (!cand?.key) return p;
         used.add(cand.key);
-        return { ...p, key: cand.key };
+        // Fields the text editor cannot show travel with the item they belong to (same key = same item).
+        return { ...p, key: cand.key, ...(cand.details?.length ? { details: cand.details } : {}), ...(cand.atMs !== undefined ? { atMs: cand.atMs } : {}), ...(cand.kind ? { kind: cand.kind } : {}), ...(cand.confidence ? { confidence: cand.confidence } : {}) };
     });
 }
 /** "m:ss Title" or "h:mm:ss Title" per line. */
@@ -237,7 +245,7 @@ export function ReviewActions({
 
     /** A clear message for input we can see is invalid, instead of a generic failure. */
     function validate(): string | null {
-        if (parseActionItems(actionItems).length > MAX_LIST) return labels.tooManyItems;
+        if (parseActionItems(actionItems).length > MAX_ACTION_ITEMS) return labels.tooManyItems;
         if (parseChapters(chapters).length > MAX_LIST) return labels.tooManyChapters;
         const bad = invalidChapterLines(chapters);
         if (bad.length > 0) return labels.badChapter.replace("{line}", bad[0]);

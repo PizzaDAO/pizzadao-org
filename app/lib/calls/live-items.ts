@@ -13,6 +13,7 @@ import { resolveToggle } from '@/app/lib/settings/toggles'
 import { normalizeCrewId } from '@/app/lib/crew-id'
 import type { TranscriptSegment } from './ingest-schema'
 import { cleanSuggestedBy } from './summarize'
+import { actionRulesConfigFrom } from './action-rules'
 
 const SNOWFLAKE = /^\d{5,25}$/
 const SESSION_ID = /^[A-Za-z0-9_-]{6,80}$/
@@ -77,6 +78,9 @@ export interface LiveConfig {
   /** '' = the summary model. */
   model: string
   note: string
+  /** calls.actionItemsRulesEnabled: stricter live rules (a bot is never an owner, speaker = who raised it). Empty bot list and false when off. */
+  rules: boolean
+  botNames: string[]
 }
 
 export function parseCrewList(raw: string): string[] {
@@ -85,6 +89,11 @@ export function parseCrewList(raw: string): string[] {
 
 export function parsePrefixes(raw: string): string[] {
   return [...new Set(raw.split(',').map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 2))]
+}
+
+function liveRules(settings: Settings): { rules: boolean; botNames: string[] } {
+  const r = actionRulesConfigFrom(settings)
+  return { rules: r.rules, botNames: r.botNames }
 }
 
 /** The live settings. Unreadable settings: everything off. */
@@ -104,6 +113,7 @@ export function liveConfigFrom(settings: Settings, env: Record<string, string | 
     prefixes,
     model: settings.get('calls.liveActionItemsModel').trim(),
     note: settings.get('calls.liveActionItemNote').trim(),
+    ...liveRules(settings),
   }
 }
 
@@ -211,12 +221,25 @@ function spokenLineOverlaps(segments: readonly TranscriptSegment[], speakerIds: 
 }
 
 /**
- * The summary's action items plus the live ones it does not already have (live items after the
- * model's, in the order they were recorded). Redactions apply: an item said or typed by a hidden
+ * The live items that may be used after the call: redactions apply. An item said or typed by a hidden
  * speaker is left out, a typed item whose chat line is gone (deleted or hidden) too, and a spoken
  * item when no visible spoken line of its speaker(s) overlaps the span it came from (a hidden line,
- * or no span recorded).
- * `segments` are the visible segments the summary was made from.
+ * or no span recorded). `segments` are the visible segments the summary was made from.
+ */
+export function visibleLiveItems(live: readonly StoredLiveItem[], segments: readonly TranscriptSegment[], redactedSpeakerIds: readonly string[] | null | undefined): StoredLiveItem[] {
+  const hidden = new Set(redactedSpeakerIds ?? [])
+  const chatLines = new Set(segments.filter((s) => s.kind === 'chat' && s.id).map((s) => s.id as string))
+  return live.filter((it) => {
+    if (it.speakerIds.some((id) => hidden.has(id))) return false
+    if (it.source === 'chat') return !!(it.messageId && chatLines.has(`c:${it.messageId}`))
+    if (typeof it.startMs !== 'number' || typeof it.endMs !== 'number' || it.speakerIds.length === 0) return false
+    return spokenLineOverlaps(segments, it.speakerIds, it.startMs, it.endMs)
+  })
+}
+
+/**
+ * The summary's action items plus the live ones it does not already have (live items after the
+ * model's, in the order they were recorded), with the redactions of visibleLiveItems.
  */
 export function mergeLiveActionItems(
   base: ReadonlyArray<{ text: string; owner: string | null; suggestedBy?: string | null }>,
@@ -227,17 +250,9 @@ export function mergeLiveActionItems(
   /** Display names by Discord id (buildSpeakerNames); the first speaker of a live item becomes its suggestedBy. */
   names: Readonly<Record<string, string>> = {},
 ): Array<{ text: string; owner: string | null; suggestedBy?: string | null }> {
-  const hidden = new Set(redactedSpeakerIds ?? [])
-  const chatLines = new Set(segments.filter((s) => s.kind === 'chat' && s.id).map((s) => s.id as string))
   const out = [...base]
-  for (const it of live) {
+  for (const it of visibleLiveItems(live, segments, redactedSpeakerIds)) {
     if (out.length >= max) break
-    if (it.speakerIds.some((id) => hidden.has(id))) continue
-    if (it.source === 'chat' && !(it.messageId && chatLines.has(`c:${it.messageId}`))) continue
-    if (it.source !== 'chat') {
-      if (typeof it.startMs !== 'number' || typeof it.endMs !== 'number' || it.speakerIds.length === 0) continue
-      if (!spokenLineOverlaps(segments, it.speakerIds, it.startMs, it.endMs)) continue
-    }
     if (out.some((o) => isSameItem(o.text, it.text))) continue
     // Only a single known speaker is credited; several (the speaker was unclear) leave it empty.
     const by = it.speakerIds.length === 1 ? cleanSuggestedBy(names[it.speakerIds[0]] ?? null) : null

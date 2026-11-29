@@ -83,6 +83,12 @@ export const TOGGLES = {
   'calls.welcomeEnabled': { env: 'CALL_WELCOME_ENABLED', legacy: ON_WORDS },
   'calls.liveActionItemsEnabled': { env: 'CALL_LIVE_ACTION_ITEMS_ENABLED', legacy: ON_WORDS },
   'calls.chatActionItemsEnabled': { env: 'CALL_CHAT_ACTION_ITEMS_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: stricter action item rules in the summary and the live check (plans/olive-55290.md).
+  'calls.actionItemsRulesEnabled': { env: 'CALL_ACTION_ITEMS_RULES_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: the two-pass action item extraction after the summary.
+  'calls.actionExtractEnabled': { env: 'CALL_ACTION_EXTRACT_ENABLED', legacy: ON_WORDS },
+  // On unless the env var is an explicit off: echoed speech is left out of what the action item model reads.
+  'calls.actionExtractEchoFilter': { env: 'CALL_ACTION_EXTRACT_ECHO_FILTER', legacy: (raw) => !envKillsToggle(raw) },
   'calls.liveViewEnabled': { env: 'CALL_LIVE_VIEW_ENABLED', legacy: ON_WORDS },
   'calls.taskProposalsEnabled': { env: 'CALL_TASK_PROPOSALS_ENABLED', legacy: ON_WORDS },
   'calls.taskProposalsNudgeEnabled': { env: 'CALL_TASK_PROPOSALS_NUDGE_ENABLED', legacy: ON_WORDS },

@@ -1095,7 +1095,9 @@
       "pollTotal": "{count, plural, one {# vote} other {# votes}}",
       "crewPage": "Ouvrir la page de la crew {crew}",
       "actionInProgress": "En cours",
-      "ownerIs": "responsable : {name}"
+      "ownerIs": "responsable : {name}",
+      "detailsCount": "{count, plural, one {# étape} other {# étapes}}",
+      "ownerEveryone": "tout le monde dans l'appel"
     },
     "readRecordings": "Lisez les résumés et transcriptions des appels passés.",
     "live": {
@@ -1535,7 +1537,12 @@
     "summaryFailed": "Le résumé automatique a échoué ({count} tentatives de résumé jusqu'ici) : {error}",
     "transcribeRetry": "Réessayer la transcription",
     "unsavedWarning": "Vous avez des modifications non enregistrées qui seront perdues. Continuer ?",
-    "tooManyItems": "30 actions au maximum.",
+    "tooManyItems": "40 actions au maximum.",
+    "detailsCount": "{count, plural, one {# étape} other {# étapes}}",
+    "needsBuilder": "à faire construire par quelqu'un",
+    "confidenceLow": "confiance faible : à vérifier",
+    "confidenceMedium": "confiance moyenne",
+    "ownerEveryone": "tout le monde dans l'appel",
     "tooManyChapters": "30 chapitres au maximum.",
     "badChapter": "La ligne du chapitre doit commencer par une heure, comme 12:30 Titre : {line}",
     "draftFollowUps": "Rédiger les suivis",

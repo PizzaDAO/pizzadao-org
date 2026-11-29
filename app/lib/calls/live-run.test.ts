@@ -7,7 +7,7 @@ import { prisma } from '@/app/lib/db'
 import type { Settings } from '@/app/lib/settings'
 import { SETTINGS, type SettingKey } from '@/app/lib/settings/registry'
 import { EMPTY_POST_FILTER, type PostFilter } from './post-filters'
-import { handleLiveRequest, pruneLiveChunks, sweepLiveData, type DetectedItem, type LiveDeps } from './live-run'
+import { handleLiveRequest, liveRulesPrompt, pruneLiveChunks, sweepLiveData, type DetectedItem, type LiveDeps } from './live-run'
 import type { LiveRequest } from './live-items'
 
 function fakeSettings(over: Partial<Record<SettingKey, unknown>> = {}, readFailed = false): Settings {
@@ -130,6 +130,24 @@ describe('spoken action items (option A)', () => {
     expect(input.transcript).toContain('S1 (Ann): I will send the deck to the team.')
     expect(out.messages).toEqual(['📝 Action item recorded: Send the deck to the team — Ann (suggested by <@111111>)\n-# Added to the call notes for review'])
     expect(items.create).toHaveBeenCalledWith({ data: expect.objectContaining({ source: 'speech', speakerIds: ['111111'], owner: 'Ann', startMs: 1000, endMs: 3500 }) })
+  })
+
+  const botOwned = () => audio(vi.fn(async (): Promise<DetectedItem[]> => [{ text: 'Add a reminder command', owner: 'Metalhead', speaker: 'S1' }]))
+  it('a bot owner is kept while calls.actionItemsRulesEnabled is off', async () => {
+    await handleLiveRequest(speech(), deps({}, botOwned()))
+    expect(items.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ text: 'Add a reminder command', owner: 'Metalhead' }) })
+  })
+
+  it('a bot owner is cleared while calls.actionItemsRulesEnabled is on', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    const out = await handleLiveRequest(speech(), deps({ settings: { 'calls.actionItemsRulesEnabled': true } }, botOwned()))
+    expect(items.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ text: 'Add a reminder command', owner: null }) })
+    expect(out.messages[0]).not.toContain('Metalhead')
+  })
+
+  it('the live prompt gets the stricter rules only while the setting is on', () => {
+    expect(liveRulesPrompt(['metalhead'])).toMatch(/metalhead is a bot, never an owner/)
+    expect(liveRulesPrompt(['metalhead'])).toMatch(/whoever first raised/)
   })
 
   it('never transcribes the same audio twice, whatever seq the recorder sends', async () => {
