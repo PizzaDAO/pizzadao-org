@@ -32,7 +32,7 @@ describe("MemberHoverCard", () => {
     it("wraps a long name, shows six crews and a 72px avatar", async () => {
         render(
             <MemberHoverCard memberId="7">
-                <a href="/profile/7">trigger</a>
+                <button type="button">trigger</button>
             </MemberHoverCard>,
         );
         fireEvent.focus(screen.getByText("trigger"));

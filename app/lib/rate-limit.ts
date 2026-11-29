@@ -95,6 +95,9 @@ export const RATE_LIMITS = {
   // Sub-cap for ALL anonymous draws (override: MAFIA_PORTRAIT_PUBLIC_DAILY_CAP),
   // so a public flood cannot eat the members' share of the global cap.
   "mafia-portrait-public": { limit: 100, windowSec: 24 * 60 * 60 },
+  // Admin "draw a portrait for a member" (/admin/pfp-members): its own sub-cap, so it is not charged to the
+  // member's 5/day and cannot eat the whole global cap.
+  "mafia-portrait-admin": { limit: 40, windowSec: 24 * 60 * 60 },
   "mafia-name-claim-public": { limit: 40, windowSec: 24 * 60 * 60 },
   // Call Slices claims, per member (Discord id). "Claim all" counts as one request.
   "slices-claim": { limit: 30, windowSec: 10 * 60 },
