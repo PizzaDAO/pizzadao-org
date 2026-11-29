@@ -22,6 +22,7 @@ import { excludedFromSettings } from './attendance-exclude'
 import { loadCrewContext, type CrewContext } from './crew-context'
 import { resolvePfpUrlsAsync } from '@/app/lib/pfp'
 import { DEFAULT_PFP_URL } from '@/app/lib/pfp-default'
+import { updatesEnabled } from '@/app/lib/call-updates/run'
 
 export interface PublicLive {
   /** The recorder session id: actions and cursors name the call they are for. */
@@ -107,6 +108,8 @@ export interface MemberCall extends PublicLive {
   hostChecklist: HostChecklistStep[] | null
   /** Hosts with a checklist: the pizza-radio crew song the closing-song button plays; else null. */
   closingSong: string | null
+  /** Hosts with a checklist, when call updates are switched on: shows the "play Metalhead's updates" button. */
+  updatesButton: boolean
 }
 
 export interface MemberLive {
@@ -260,6 +263,7 @@ export async function memberLiveView(
         polls: qa.polls,
         hostChecklist: access.checklist ? hostChecklistFor(s.crewId, settings) : null,
         closingSong: access.host && hostChecklistFor(s.crewId, settings) ? settings.get('calls.closingSongCrew').trim() || null : null,
+        updatesButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env),
       }
     }),
   )

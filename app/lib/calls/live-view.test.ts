@@ -186,6 +186,26 @@ describe('member endpoint payload', () => {
   })
 })
 
+describe('updatesButton', () => {
+  const checklistCall = { ...session, crewId: 'community_call' }
+  const hostChecklist = 'calls.hostChecklist' as SettingKey
+  const withUpdates = (on: boolean) => fakeSettings({ 'calls.liveViewEnabled': true, [hostChecklist]: '0:00 | Welcome', 'calls.updatesEnabled': on })
+  const flag = async (settings: Settings) => (await view({ settings })).calls[0].updatesButton
+  beforeEach(() => vi.mocked(prisma.callLiveSession.findMany).mockResolvedValue([checklistCall] as never))
+  it('is true for a host on the checklist call when updates are on', async () => {
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: true, checklist: true })
+    expect(await flag(withUpdates(true))).toBe(true)
+  })
+  it('is false for a non-host, a checklist-level member, and when updates are off', async () => {
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: false })
+    expect(await flag(withUpdates(true))).toBe(false)
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: true })
+    expect(await flag(withUpdates(true))).toBe(false)
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: true, checklist: true })
+    expect(await flag(withUpdates(false))).toBe(false)
+  })
+})
+
 describe('polling cost', () => {
   it('builds the session-wide view once per ~3 s for all viewers; a viewer adds only their own votes', async () => {
     vi.mocked(prisma.callLiveItem.findMany).mockResolvedValue([item('a')] as never)
