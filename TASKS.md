@@ -16,6 +16,7 @@ Imported from the project Google Sheet on 2026-10-04; this file is now the sourc
 | pineapple-71302 | add a email claiming system for memebes to claim a unique pizzadao emails | todo | P3 |  |  |  | plans/pineapple-71302-pizzadao-emails.md |  | 2026-10-17: on hold, not yet (Snax); 2026-11-21: only members level 8+ can claim |
 | neapolitan-96018 | Crew page with start crew call button | review | P2 |  | Snax | crews | plans/neapolitan-96018.md | #466 | moved back from Done 2026-11-14: no evidence it shipped |
 | discord-guild-channels-timeout | Discord: GET /guilds/{id}/channels times out in prod | review | P2 |  |  |  |  | #460 | found in plans/diavola-24729.md: GET /guilds/{id}/channels times out in prod; blanks public channel names on profiles and recaps |
+| mushroom-71925 | PFP generator and member card fixes (call 11/29): bigger hover card, flat tan waist-up no-weapon portraits, X thread as style refs and admin PFP import, admin draw portrait for members | review | P2 |  |  |  | plans/mushroom-71925.md |  | no new drawings for thread members; import and draws run later from the admin pages |
 
 ## Done
 

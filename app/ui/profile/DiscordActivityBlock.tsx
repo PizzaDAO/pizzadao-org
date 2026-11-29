@@ -90,7 +90,7 @@ function DiscordActivityLineBody({ activity }: { activity: DiscordActivityView }
             <span className="block">
                 {x.t("title")}: {parts.join(" · ")}
             </span>
-            {x.channels && <span className="block truncate">{x.channels}</span>}
+            {x.channels && <span className="block line-clamp-2 break-words">{x.channels}</span>}
         </span>
     );
 }
