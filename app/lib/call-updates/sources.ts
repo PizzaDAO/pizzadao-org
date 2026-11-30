@@ -7,13 +7,18 @@ import { prisma } from '@/app/lib/db'
 import { getCrewMappings, fetchOpenCrewTasksForCrew } from '@/app/lib/crew-mappings'
 import { loadPostFilter } from '@/app/lib/calls/post-filters'
 import { DISCORD_ONLY, importedAllowed } from '@/app/lib/calls/imported'
-import { DEFAULT_CALL_VOICE_CHANNEL_ID } from '@/app/lib/call-agenda/run'
+import { DEFAULT_CALL_VOICE_CHANNEL_ID, fetchUpcomingEvents } from '@/app/lib/call-agenda/run'
+import { normalizeCrewId } from '@/app/lib/crew-id'
+import { resolveCrewForEvent } from '@/app/lib/calls/crew-map'
+import { skipReason } from '@/app/lib/calls/call-skip'
 import { agendaLimits, type ActionItem } from '@/app/lib/call-agenda/rank'
 import { savedChannelId } from '@/app/lib/settings/channels'
 import { loadSettings, type Settings } from '@/app/lib/settings'
 import { redactionsNewerThanSummary } from '@/app/lib/calls/recap'
 import { redactedSpeakerNames } from '@/app/lib/calls/redacted-names'
-import { buildUpdatesScript, updatesSettings, type LastCallData, type ScriptResult, type UpdatesDeps } from './script'
+import { buildUpdatesScript, updatesSettings, type LastCallData, type NewestCall, type ScriptResult, type UpdatesDeps } from './script'
+import { WEEK_MS, type WeekCall } from './crew-calls'
+import { SCHEDULE_HORIZON_MS, type ScheduledCrewCall } from './schedule'
 
 const API = 'https://discord.com/api/v10'
 export const EVENT_HORIZON_MS = 7 * 24 * 3_600_000
@@ -48,6 +53,70 @@ export async function lastCallForUpdates(crewId: string): Promise<LastCallData |
     return { items, startedAt: r.startedAt, redactionsStale: redactionsNewerThanSummary(r), redactedNames }
   }
   return null
+}
+
+/**
+ * The crew's newest call that is not rejected: a timestamp and a status, no text. Same source rule as
+ * the last call (Discord only unless imported agenda context is allowed). The status says whether the
+ * newest call has been published yet.
+ */
+export async function newestCallForUpdates(crewId: string): Promise<NewestCall | null> {
+  const withImported = await importedAllowed('calls.importedAgendaContext')
+  const row = await prisma.callRecording.findFirst({
+    where: { crewId, status: { not: 'REJECTED' }, ...(withImported ? {} : DISCORD_ONLY) },
+    orderBy: { startedAt: 'desc' },
+    select: { startedAt: true, status: true },
+  })
+  return row ?? null
+}
+
+/** Published calls of every crew in the past 7 days. Reads no transcript. */
+export async function weekCrewCalls(now: Date): Promise<{ rows: WeekCall[]; importedOk: boolean }> {
+  const importedOk = await importedAllowed('calls.importedRecapPostEnabled')
+  const rows = await prisma.callRecording.findMany({
+    where: { status: 'PUBLISHED', startedAt: { gte: new Date(now.getTime() - WEEK_MS), lt: now }, ...(importedOk ? {} : DISCORD_ONLY) },
+    orderBy: { startedAt: 'desc' },
+    take: 100,
+    select: { id: true, source: true, crewId: true, crewLabel: true, eventName: true, title: true, summary: true, chapters: true, actionItems: true, startedAt: true, publishedAt: true, redactionsUpdatedAt: true, summaryGeneratedAt: true, summaryEditedAt: true },
+  })
+  return { rows, importedOk }
+}
+
+/** A Discord scheduled event's start time (any status), or null when it cannot be read. */
+export async function scheduledStartFor(eventId: string, o: { fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv } = {}): Promise<Date | null> {
+  const env = o.env ?? process.env
+  const token = env.DISCORD_BOT_TOKEN?.trim()
+  const guild = env.DISCORD_GUILD_ID?.trim()
+  if (!token || !guild || !/^\d{5,25}$/.test(eventId)) return null
+  const res = await (o.fetchImpl ?? fetch)(`${API}/guilds/${guild}/scheduled-events/${eventId}`, { headers: { Authorization: `Bot ${token}` }, signal: AbortSignal.timeout(4000) })
+  if (!res.ok) return null
+  const raw = (await res.json()) as { scheduled_start_time?: string }
+  const d = raw.scheduled_start_time ? new Date(raw.scheduled_start_time) : null
+  return d && !Number.isNaN(d.getTime()) ? d : null
+}
+
+/** How many calls of the past 7 days are still unpublished, after the crew and label rules, leaving out the current crew. A number only. */
+export async function weekPendingCalls(now: Date, filter: Parameters<typeof skipReason>[1]['filter'], ownCrewId?: string): Promise<number> {
+  const importedOk = await importedAllowed('calls.importedRecapPostEnabled')
+  const rows = await prisma.callRecording.findMany({
+    where: { status: { in: ['IN_REVIEW', 'PROCESSING', 'RECORDED'] }, startedAt: { gte: new Date(now.getTime() - WEEK_MS), lt: now }, ...(importedOk ? {} : DISCORD_ONLY) },
+    take: 100,
+    select: { id: true, source: true, crewId: true, crewLabel: true, eventName: true, actionItems: true, chapters: true, summary: true, publishedAt: true },
+  })
+  const own = ownCrewId ? normalizeCrewId(ownCrewId) : ''
+  return rows.filter((r) => !(own && r.crewId && normalizeCrewId(r.crewId) === own) && !skipReason(r, { filter, importedOk })).length
+}
+
+/** Crew calls scheduled in the next 7 days (the call channel's events, resolved to crews). Empty on any Discord failure. */
+export async function weekSchedule(now: Date): Promise<ScheduledCrewCall[]> {
+  const events = await fetchUpcomingEvents({ now, horizonMs: SCHEDULE_HORIZON_MS })
+  const { crews } = await getCrewMappings()
+  const out: ScheduledCrewCall[] = []
+  for (const e of events) {
+    const hit = resolveCrewForEvent(crews.map((c) => ({ id: c.id, label: c.label, event: c.event })), { eventId: e.id, eventName: e.name })
+    if (hit) out.push({ crewId: hit.crewId, crewLabel: hit.crewLabel, startsAt: e.startsAt })
+  }
+  return out
 }
 
 export async function taskChangesSince(crewId: string, since: Date): Promise<{ done: string[]; created: string[] }> {
@@ -89,6 +158,10 @@ export function defaultUpdatesDeps(): UpdatesDeps {
     loadFilter: loadPostFilter,
     crews: async () => (await getCrewMappings()).crews,
     lastCall: lastCallForUpdates,
+    newestCall: newestCallForUpdates,
+    weekCrewCalls,
+    weekPendingCalls,
+    weekSchedule,
     taskChanges: taskChangesSince,
     openTasks: fetchOpenCrewTasksForCrew,
     upcomingEvents: (now) => upcomingGuildEvents(now),
@@ -97,7 +170,7 @@ export function defaultUpdatesDeps(): UpdatesDeps {
 }
 
 /** Build a crew's script from the saved settings (never speaks, never writes). */
-export async function buildCrewScript(crewId: string, settings?: Settings, deps: UpdatesDeps = defaultUpdatesDeps()): Promise<ScriptResult> {
+export async function buildCrewScript(crewId: string, settings?: Settings, deps: UpdatesDeps = defaultUpdatesDeps(), opts: { seed?: string } = {}): Promise<ScriptResult> {
   const s = settings ?? (await loadSettings())
-  return buildUpdatesScript(crewId, updatesSettings(s, agendaLimits(s).chars), deps)
+  return buildUpdatesScript(crewId, updatesSettings(s, agendaLimits(s).chars), deps, opts)
 }

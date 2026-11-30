@@ -5,33 +5,15 @@
 // terms are dropped, imported calls only when allowed, calls whose redactions are newer than their
 // summary are skipped, mentions are neutralised. Transcripts are never read here.
 import { prisma } from "@/app/lib/db";
-import {
-  neutralizeMentions,
-  recapBullets,
-  recapCrewExcluded,
-  recapUrl,
-  redactionsNewerThanSummary,
-  type RecapLimits,
-} from "@/app/lib/calls/recap";
+import { recapBullets, recapUrl, type RecapLimits } from "@/app/lib/calls/recap";
 import { mentionsBlockedTerm, type PostFilter } from "@/app/lib/calls/post-filters";
-import { DISCORD_ONLY, importedAllowed, isImportedSource } from "@/app/lib/calls/imported";
+import { DISCORD_ONLY, importedAllowed } from "@/app/lib/calls/imported";
 import { parseAllActionItems, taskChangesSince } from "@/app/lib/call-updates/sources";
+import { plainLine, skipReason, type CallRow } from "@/app/lib/calls/call-skip";
 import type { CallCrew } from "../sections";
 
-export interface CallRow {
-  id: string;
-  source?: string | null;
-  crewId: string | null;
-  crewLabel: string | null;
-  eventName?: string | null;
-  summary: string | null;
-  actionItems: unknown;
-  chapters: unknown;
-  publishedAt: Date | null;
-  redactionsUpdatedAt?: Date | null;
-  summaryGeneratedAt?: Date | null;
-  summaryEditedAt?: Date | null;
-}
+export { plainLine, skipReason };
+export type { CallRow };
 
 export interface CallSelectOptions {
   filter: PostFilter;
@@ -40,28 +22,6 @@ export interface CallSelectOptions {
   maxCrews: number;
   limits: RecapLimits;
   base?: string;
-}
-
-/** Discord markup, mention syntax and control characters out of one line of text. */
-export function plainLine(s: string): string {
-  return neutralizeMentions(s)
-    .replace(/<a?:\w+:\d+>/g, "")
-    .replace(/<[#@][!&]?\d+>/g, "")
-    .replace(/[*_~`|>]+/g, "")
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-}
-
-/** Why a call is not used, or null when it may be. */
-export function skipReason(row: CallRow, opts: Pick<CallSelectOptions, "filter" | "importedOk">): string | null {
-  if (recapCrewExcluded(row, opts.filter)) return "excluded";
-  // A crew label derived from the event name goes through the same exclusion and term checks.
-  if (!row.crewLabel && row.eventName && (recapCrewExcluded({ crewId: row.crewId, crewLabel: row.eventName }, opts.filter) || mentionsBlockedTerm(row.eventName, opts.filter))) return "excluded";
-  if (row.crewLabel && mentionsBlockedTerm(row.crewLabel, opts.filter)) return "excluded";
-  if (isImportedSource(row.source) && !opts.importedOk) return "imported";
-  if (redactionsNewerThanSummary(row)) return "stale-redactions";
-  return null;
 }
 
 /** Done action items of one call, filtered; the owner is kept only when names are allowed. */
