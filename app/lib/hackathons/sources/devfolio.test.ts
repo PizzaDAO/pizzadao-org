@@ -6,10 +6,11 @@ import { join } from 'node:path'
 vi.mock('@/app/lib/db')
 
 import { prisma } from '@/app/lib/db'
-import { clearRobotsCache } from '../http'
+import { clearRobotsCache, netDeps } from '../http'
 import { mapDevfolioHit, runDevfolioSource } from './devfolio'
 import type { SourceCtx } from './shared'
 
+netDeps.lookup = async () => ['93.184.216.34']
 const fixture = JSON.parse(readFileSync(join(process.cwd(), 'app/lib/hackathons/__fixtures__/devfolio.json'), 'utf8')) as { hits: { hits: Array<{ _source: never }> } }
 const hits = fixture.hits.hits.map((h) => h._source)
 const now = new Date('2026-11-30T12:00:00Z')

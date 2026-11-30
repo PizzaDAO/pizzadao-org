@@ -10,7 +10,7 @@ vi.mock('@/app/lib/settings/channels', () => ({ savedChannelId: vi.fn(async () =
 vi.mock('@/app/lib/discord-channels', () => ({ fetchChannel: vi.fn(async () => ({ ok: true, channel: { id: settingsState.channel, parentId: null, guildId: 'g', type: settingsState.channelType } })) }))
 
 import { prisma } from '@/app/lib/db'
-import { postHackathon, refreshPostedHackathon, renderHackathonPost, resolveUncertainPost } from './discord-post'
+import { escapeDiscord, postHackathon, refreshPostedHackathon, renderHackathonPost, resolveUncertainPost } from './discord-post'
 
 const p = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>
 const ROLE = '777777777777777777'
@@ -34,7 +34,10 @@ beforeEach(() => {
   settingsState.set = new Set(['hackathons.postEnabled'])
   settingsState.values = { 'hackathons.postEnabled': true, 'hackathons.pingRoleAllowlist': [ROLE], 'hackathons.maxRolePingsPerWeek': 3 }
   p.hackathon.findUnique.mockResolvedValue(hackathon())
-  p.hackathon.updateMany.mockResolvedValue({ count: 1 })
+  // The expired-claim sweep (where postClaimedAt < cutoff) finds nothing; the claim itself succeeds.
+  p.hackathon.updateMany.mockImplementation(async ({ where }: { where: { postClaimedAt?: { lt?: Date } | null } }) => ({ count: where.postClaimedAt && typeof where.postClaimedAt === 'object' && 'lt' in where.postClaimedAt ? 0 : 1 }))
+  p.hackathon.count.mockResolvedValue(0)
+  p.hackathonEvent.findFirst.mockResolvedValue({ data: { roles: [ROLE] } })
   p.hackathon.update.mockResolvedValue({})
   p.hackathonEvent.findMany.mockResolvedValue([])
   p.hackathonEvent.create.mockResolvedValue({})
@@ -171,6 +174,75 @@ describe('postHackathon', () => {
   })
 })
 
+describe('escaping fetched text', () => {
+  it('neutralizes markdown, masked links, headings and mentions', () => {
+    const out = escapeDiscord('# Win [free](https://evil.test) <@123> <@&456> @everyone @here *bold* `code` > quote\n- item')
+    expect(out).not.toMatch(/<@/)
+    expect(out).not.toContain('@everyone')
+    expect(out).not.toContain('@here')
+    expect(out).toContain('\\[free\\]\\(https://evil.test\\)')
+    expect(out.startsWith('\\#')).toBe(true)
+    expect(out).not.toContain('\n')
+  })
+
+  it('applies to every fetched field of the post, so none can ping or format', () => {
+    const r = renderHackathonPost(hackathon({ title: '<@123> @everyone', organizer: '[x](https://e.test)', summary: '<@&777777777777777777> hi', location: '# big', online: false, prizeText: '@here **' }) as never, [])
+    expect(r.content).not.toMatch(/<@/)
+    expect(r.content).not.toMatch(/@everyone|@here/)
+    expect(r.content).toContain('by \\[x\\]\\(https://e.test\\)')
+    expect(r.allowed_mentions).toEqual({ parse: [] })
+  })
+})
+
+describe('claims', () => {
+  it('the claim excludes uncertain posts and open claims, and runs under the cap lock', async () => {
+    await postHackathon('h1', 'u1', { env: prod, fetchImpl: okFetch() as never, now })
+    const claim = p.hackathon.updateMany.mock.calls.find((c) => c[0].data.postClaimedAt === now)![0]
+    expect(claim.where).toMatchObject({ id: 'h1', postedAt: null, postMessageId: null, postClaimedAt: null })
+    expect(JSON.stringify(claim.where.OR)).toContain('"startsWith":"uncertain:"')
+    expect(JSON.stringify(claim.where.OR)).toContain('"postError":null')
+    expect(p.$transaction).toHaveBeenCalled()
+    expect(p.$queryRaw).toHaveBeenCalled()
+  })
+
+  it('an expired claim becomes an uncertain failure, never a new claim and never a post', async () => {
+    p.hackathon.updateMany.mockImplementation(async ({ where }: { where: { postClaimedAt?: { lt?: Date } | null } }) => ({ count: where.postClaimedAt && typeof where.postClaimedAt === 'object' && 'lt' in where.postClaimedAt ? 1 : 0 }))
+    const fetchImpl = okFetch()
+    const r = await postHackathon('h1', 'u1', { env: prod, fetchImpl: fetchImpl as never, now })
+    expect(r).toEqual({ ok: false, reason: 'uncertain_needs_a_person', uncertain: true })
+    expect(p.hackathon.updateMany.mock.calls[0][0].data).toEqual({ postClaimedAt: null, postError: 'uncertain: claim expired' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(p.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('the text-channel post has a timeout, and a timeout is uncertain', async () => {
+    const fetchImpl = vi.fn(async (_u: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal)
+      throw new DOMException('timed out', 'TimeoutError')
+    })
+    const r = await postHackathon('h1', 'u1', { env: prod, fetchImpl: fetchImpl as never, now })
+    expect(r).toMatchObject({ ok: false, uncertain: true })
+  })
+
+  it('open claims and unresolved uncertain posts that may have tagged roles count against the weekly cap', async () => {
+    p.hackathon.count.mockResolvedValue(3)
+    const fetchImpl = okFetch()
+    const r = await postHackathon('h1', 'u1', { env: prod, fetchImpl: fetchImpl as never, now })
+    expect(r).toMatchObject({ ok: true, mode: 'live', roles: [] })
+    expect(JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).allowed_mentions).toEqual({ parse: [] })
+    const where = p.hackathon.count.mock.calls[0][0].where
+    expect(where).toMatchObject({ id: { not: 'h1' }, postedAt: null, pingRoleIds: { isEmpty: false } })
+  })
+
+  it('the cap is decided inside the lock: a post that fit when previewed loses its roles if another took the slot', async () => {
+    // The preview count (outside the lock) sees room; by the time the lock is held another post has taken the slot.
+    p.hackathon.count.mockResolvedValueOnce(0).mockResolvedValue(3)
+    const fetchImpl = okFetch()
+    const r = await postHackathon('h1', 'u1', { env: prod, fetchImpl: fetchImpl as never, now })
+    expect(r).toMatchObject({ ok: true, mode: 'live', roles: [] })
+  })
+})
+
 describe('refreshPostedHackathon', () => {
   const posted = (over: Record<string, unknown> = {}) => hackathon({ postedAt: now, postMessageId: '888888888888888888', postChannelId: '555555555555555555', ...over })
 
@@ -180,6 +252,14 @@ describe('refreshPostedHackathon', () => {
     const fetchImpl = vi.fn()
     expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never })).toEqual({ edited: false, reason: 'unchanged' })
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('an edit never adds back roles the weekly cap removed from the post', async () => {
+    p.hackathon.findUnique.mockResolvedValue(posted({ postHash: 'old' }))
+    p.hackathonEvent.findFirst.mockResolvedValue({ data: { roles: [] } })
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
+    await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never })
+    expect(JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).content).not.toContain('<@&')
   })
 
   it('edits without any pings when the text changed', async () => {
@@ -201,6 +281,12 @@ describe('refreshPostedHackathon', () => {
 })
 
 describe('resolveUncertainPost', () => {
+  it('a resolved post counts as role-tagging for the cap and keeps its roles for edits', async () => {
+    p.hackathon.findUnique.mockResolvedValue({ postError: 'uncertain: x', pingRoleIds: [ROLE] })
+    await resolveUncertainPost('h1', { messageId: '888888888888888888' }, 'u1')
+    expect(p.hackathonEvent.create.mock.calls.some((c) => c[0].data.kind === 'posted' && c[0].data.data.roles[0] === ROLE)).toBe(true)
+  })
+
   it('only resolves an uncertain post, with a message id or a reset', async () => {
     p.hackathon.findUnique.mockResolvedValue({ postError: null })
     expect((await resolveUncertainPost('h1', { reset: true }, 'u1')).ok).toBe(false)

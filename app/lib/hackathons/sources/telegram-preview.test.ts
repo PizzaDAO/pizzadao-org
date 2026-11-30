@@ -6,10 +6,11 @@ import { join } from 'node:path'
 vi.mock('@/app/lib/db')
 
 import { prisma } from '@/app/lib/db'
-import { clearRobotsCache } from '../http'
+import { clearRobotsCache, netDeps } from '../http'
 import { parseTelegramPreview, runTelegramChannel } from './telegram-preview'
 import type { SourceCtx } from './shared'
 
+netDeps.lookup = async () => ['93.184.216.34']
 const dir = join(process.cwd(), 'app/lib/hackathons/__fixtures__')
 const html = readFileSync(join(dir, 'telegram-preview.html'), 'utf8')
 const feed = readFileSync(join(dir, 'feed.xml'), 'utf8')

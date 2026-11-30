@@ -1,14 +1,38 @@
 /**
- * Who may use the hackathon review queue: app admins, Dread Pizza Roberts, and members of the approver
- * crew (hackathons.approverCrewId, default biz_dev) per that crew's roster. Fails closed: any lookup
+ * Who may use the hackathon review queue: app admins, Dread Pizza Roberts, and ACTIVE members and leads of the
+ * approver crew (hackathons.approverCrewId, default biz_dev) per that crew's roster (no Cold or bench rows). Fails closed: any lookup
  * error means "not a reviewer".
  */
 import type { NextResponse } from 'next/server'
 import { isAdminDiscordId, requireSession, telegramSessionBlocked, type GuardResult } from '@/app/lib/auth-guards'
 import { json } from '@/app/lib/admin-guard'
-import { isOnCrewRoster } from '@/app/lib/crew-leads'
+import { getCrewRoster } from '@/app/lib/crew-leads'
+import { isLeadStatus } from '@/app/lib/crew-lead-status'
+import { findMemberIdByDiscordId } from '@/app/lib/member-utils'
 import { isDreadPizzaRoberts } from '@/app/lib/mission-review-access'
 import { getSetting } from '@/app/lib/settings'
+
+/**
+ * Roster status that counts as an active member of the crew: a lead or capo, or "hot" / "warm" / "active"
+ * (an optional rank number in front, like "2. Hot"). Cold, bench, former and anything unknown do not count.
+ */
+export function isActiveRosterStatus(status: string | null | undefined): boolean {
+  if (isLeadStatus(status)) return true
+  const s = (status ?? '').trim().replace(/^\d+\s*[.):\-–—]?\s*/, '')
+  return /^(hot|warm|active)$/i.test(s)
+}
+
+/** Whether the Discord user is an active member or lead of the crew's roster. Fails closed. */
+export async function isActiveOnCrew(discordId: string, crewId: string): Promise<boolean> {
+  try {
+    const memberId = await findMemberIdByDiscordId(discordId)
+    if (!memberId) return false
+    const roster = await getCrewRoster(crewId)
+    return roster.some((m) => !!m.id && m.id === memberId && isActiveRosterStatus(m.status))
+  } catch {
+    return false
+  }
+}
 
 export async function isHackathonReviewer(discordId: string): Promise<boolean> {
   if (!discordId) return false
@@ -16,7 +40,7 @@ export async function isHackathonReviewer(discordId: string): Promise<boolean> {
     if (await isAdminDiscordId(discordId)) return true
     if (await isDreadPizzaRoberts(discordId)) return true
     const crew = await getSetting('hackathons.approverCrewId')
-    return await isOnCrewRoster(discordId, crew)
+    return await isActiveOnCrew(discordId, crew)
   } catch {
     return false
   }

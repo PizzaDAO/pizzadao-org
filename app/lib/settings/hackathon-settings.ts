@@ -41,7 +41,7 @@ const channel: SettingDef<string> = {
   schema: z.union([z.string().regex(/^\d{5,25}$/, 'Not a Discord id'), z.literal('')]),
   default: '',
   onReadFailure: 'lastKnownGood',
-  input: { type: 'channel', kind: 'text' },
+  input: { type: 'channel', kind: 'forum' },
   confirm: (from, to) => (to && to !== from ? 'Approved hackathons will be posted in the new channel from now on.' : null),
 }
 

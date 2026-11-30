@@ -32,7 +32,7 @@ export async function runCallsSource(ctx: SourceCtx): Promise<SourceResult> {
   const result = emptyResult('calls')
   const since = new Date(ctx.now.getTime() - CALL_LOOKBACK_DAYS * 86_400_000)
   const recs = await prisma.callRecording.findMany({
-    where: { startedAt: { gte: since }, publishedAt: { not: null }, summary: { not: null } },
+    where: { startedAt: { gte: since }, status: 'PUBLISHED', publishedAt: { not: null }, summary: { not: null } },
     select: { id: true, summary: true, actionItems: true },
     orderBy: { startedAt: 'desc' },
     take: MAX_RECORDINGS,

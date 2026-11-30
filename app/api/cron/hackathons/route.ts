@@ -5,7 +5,7 @@ import { runHackathonSources } from '@/app/lib/hackathons/sources/run'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 /**
  * GET /api/cron/hackathons: every 30 minutes (Vercel Cron, `Authorization: Bearer $CRON_SECRET`). Runs each

@@ -26,6 +26,14 @@ const SWITCH = {
   devfolio: 'hackathons.source.devfolioEnabled',
 } as const
 
+/** The cron route allows 120 s; this leaves 20 s for startup, the last write and the response. */
+export const DEFAULT_BUDGET_MS = 100_000
+/** The sources that call the model, and the time one of them needs to be able to make a call. */
+const MODEL_SOURCES: ReadonlySet<SourceName> = new Set(['discord', 'calls', 'telegram'])
+const MODEL_SOURCE_MIN_MS = 35_000
+/** Below this a source is not started at all. */
+const MIN_START_MS = 3_000
+
 export interface RunOptions {
   only?: readonly SourceName[]
   /** Admin "run now": run even a source whose switch is off, but only as a dry run. */
@@ -47,24 +55,29 @@ export async function runHackathonSources(opts: RunOptions = {}): Promise<Source
   const dryRun = opts.dryRun === true || opts.force === true || !production
   const names = (opts.only?.length ? opts.only : SOURCE_NAMES).filter((n) => SOURCE_NAMES.includes(n))
   const started = Date.now()
-  const budget = opts.budgetMs ?? 50_000
+  const budget = opts.budgetMs ?? DEFAULT_BUDGET_MS
   const results: SourceResult[] = []
-  const list = names.filter((n) => opts.force || (!settings.readFailed && resolveToggle(SWITCH[n], settings, env)))
+  // The structured sources (no model call) go first: they are quick and hand their unused time to the rest.
+  const ORDER: SourceName[] = ['devfolio', 'ethglobal', 'discord', 'calls', 'telegram']
+  const list = [...names].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).filter((n) => opts.force || (!settings.readFailed && resolveToggle(SWITCH[n], settings, env)))
   for (const [i, name] of list.entries()) {
     const remaining = budget - (Date.now() - started)
-    if (remaining < 15_000) {
+    if (remaining < MIN_START_MS) {
       results.push({ key: name, ok: true, seen: 0, matched: 0, queued: 0, attached: 0, skipped: 0, notes: ['skipped: out of time'] })
       continue
     }
-    // Share what is left evenly between the sources still to run, so the first cannot starve the rest.
-    const slice = remaining / (list.length - i)
+    // A real share of what is left between the sources still to run: the first cannot starve the rest, and time a
+    // quick source does not use flows to the later ones. The source's own margins are relative to this deadline.
+    // A source that calls the model also needs room for one call (its fetches, a call, the margin): it gets that
+    // much when the run has it, or everything that is left when it does not.
+    const slice = Math.max(remaining / (list.length - i), MODEL_SOURCES.has(name) ? Math.min(remaining, MODEL_SOURCE_MIN_MS) : 0)
     const ctx: SourceCtx = {
       now: opts.now ?? new Date(),
       dryRun,
       fetchImpl: opts.fetchImpl ?? fetch,
       model: settings.get('hackathons.model').trim() || summaryModel(env as NodeJS.ProcessEnv),
       maxNew: settings.get('hackathons.maxNewCandidatesPerRun'),
-      deadline: Date.now() + Math.max(slice, 20_000),
+      deadline: Date.now() + slice,
       ...(opts.extract ? { extract: opts.extract } : {}),
     }
     try {

@@ -33,6 +33,8 @@ function httpsOrNull(v: string | null | undefined): string | null | undefined {
 export async function confirmSubmission(input: ConfirmSubmissionInput, actor: string): Promise<ServiceResult<{ teamId: string }>> {
   const members = [...new Set((input.memberDiscordIds ?? []).map((m) => String(m).trim()))]
   if (members.length === 0 || members.length > MAX_MEMBERS || members.some((m) => !SNOWFLAKE.test(m))) return { ok: false, status: 400, error: `Give 1 to ${MAX_MEMBERS} Discord ids` }
+  // A reviewer cannot confirm their own submission (nor a team they are on).
+  if (members.includes(actor)) return { ok: false, status: 403, error: 'You are on this team: another reviewer must confirm it' }
   const teamName = (input.teamName ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
   const projectName = (input.projectName ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
   if (!teamName || !projectName) return { ok: false, status: 400, error: 'A team name and a project name are required' }

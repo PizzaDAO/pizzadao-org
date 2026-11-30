@@ -6,10 +6,11 @@ import { join } from 'node:path'
 vi.mock('@/app/lib/db')
 
 import { prisma } from '@/app/lib/db'
-import { clearRobotsCache } from '../http'
+import { clearRobotsCache, netDeps } from '../http'
 import { parseEthglobalEvents, runEthglobalSource } from './ethglobal'
 import type { SourceCtx } from './shared'
 
+netDeps.lookup = async () => ['93.184.216.34']
 const dir = join(process.cwd(), 'app/lib/hackathons/__fixtures__')
 const html = readFileSync(join(dir, 'ethglobal.html'), 'utf8')
 const linksOnly = readFileSync(join(dir, 'ethglobal-links-only.html'), 'utf8')

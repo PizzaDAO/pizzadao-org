@@ -94,7 +94,8 @@ export type SettingInput =
   | { type: 'table'; columns: ReadonlyArray<TableColumn>; maxRows: number; fixedRows?: boolean }
   /** Edited elsewhere (the page only shows whether it is set and links there). */
   | { type: 'managed'; href: string }
-  | { type: 'channel'; kind: 'text' | 'voice' }
+  /** `forum`: a text channel or a forum channel (for the few settings that post one thread per item). */
+  | { type: 'channel'; kind: 'text' | 'voice' | 'forum' }
   | { type: 'role' }
   /** `allowed`: a stricter-only list may only hold ids from this code list (an empty value means the whole list). */
   | { type: 'roleList'; allowed?: readonly string[] }

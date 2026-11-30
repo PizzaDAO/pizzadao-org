@@ -37,10 +37,20 @@ export function messageText(m: DiscordMessage): string {
   return parts.join('\n').trim()
 }
 
-/** True when @everyone is denied View Channel on the channel itself (a private channel: never read). */
-export function channelDeniesEveryone(channel: { guild_id?: string; permission_overwrites?: Array<{ id: string; type: number; deny: string }> }): boolean {
+/** Channel types we read: text and announcement channels. Threads (10, 11, 12) inherit privacy we do not check; forums have no messages of their own. */
+const READABLE_TYPES = new Set([0, 5])
+const ADMINISTRATOR = BigInt(1) << BigInt(3)
+
+/**
+ * Whether a member holding only the @everyone role can see the channel: the guild's @everyone permissions,
+ * then the channel's own @everyone overwrite (deny, then allow). Administrator sees everything.
+ */
+export function everyoneCanView(channel: { guild_id?: string; permission_overwrites?: Array<{ id: string; type: number; allow?: string; deny?: string }> }, everyonePermissions: string): boolean {
+  let perms = BigInt(everyonePermissions || '0')
+  if (perms & ADMINISTRATOR) return true
   const ow = (channel.permission_overwrites ?? []).find((o) => o.type === 0 && o.id === channel.guild_id)
-  return !!ow && (BigInt(ow.deny || '0') & VIEW_CHANNEL) !== BigInt(0)
+  if (ow) perms = (perms & ~BigInt(ow.deny || '0')) | BigInt(ow.allow || '0')
+  return (perms & VIEW_CHANNEL) !== BigInt(0)
 }
 
 async function getJson(ctx: SourceCtx, token: string, path: string): Promise<{ status: number; json: unknown } | null> {
@@ -66,29 +76,45 @@ export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly stri
   }
   const modelCalls = { n: 0 }
   const errors: string[] = []
+  const everyoneByGuild = new Map<string, string | null>()
+  const everyonePerms = async (guildId: string): Promise<string | null> => {
+    if (!everyoneByGuild.has(guildId)) {
+      const r = await getJson(ctx, token, `/guilds/${guildId}/roles`)
+      const role = r && r.status === 200 && Array.isArray(r.json) ? (r.json as Array<{ id: string; permissions?: string }>).find((x) => x.id === guildId) : undefined
+      everyoneByGuild.set(guildId, role ? String(role.permissions ?? '0') : null)
+    }
+    return everyoneByGuild.get(guildId) ?? null
+  }
   for (const channelId of channelIds) {
-    if (timeLeft(ctx) < 25_000 || result.queued >= ctx.maxNew) break
+    // One channel needs two small requests before any message is read.
+    if (timeLeft(ctx) < 10_000 || result.queued >= ctx.maxNew) break
     const key = `discord:${channelId}`
+    let channelError: string | null = null
+    let newest: string | null = null
     try {
       const info = await getJson(ctx, token, `/channels/${channelId}`)
-      if (!info || info.status !== 200 || !info.json) {
-        errors.push(`${channelId}: channel unreadable (${info?.status ?? 'network'})`)
-        await saveState(ctx, key, { error: `channel unreadable (${info?.status ?? 'network'})` })
-        continue
+      const channel = info?.json as { guild_id?: string; type?: number; permission_overwrites?: never } | null | undefined
+      if (!info || info.status !== 200 || !channel) {
+        channelError = `channel unreadable (${info?.status ?? 'network'})`
+      } else if (channel.type === undefined || !READABLE_TYPES.has(channel.type)) {
+        channelError = 'not a text channel (threads and forums are never read)'
+      } else {
+        // Fail closed: the channel must be provably visible to @everyone.
+        const perms = channel.guild_id ? await everyonePerms(channel.guild_id) : null
+        if (perms === null || !everyoneCanView(channel, perms)) channelError = 'private channel or permissions unreadable: not read'
       }
-      if (channelDeniesEveryone(info.json as never)) {
-        errors.push(`${channelId}: private channel skipped`)
-        await saveState(ctx, key, { error: 'private channel: not read' })
+      if (channelError) {
+        errors.push(`${channelId}: ${channelError}`)
+        await saveState(ctx, key, { error: channelError })
         continue
       }
       let cursor = (await loadCursor(key)) ?? snowflakeFromDate(new Date(ctx.now.getTime() - FIRST_RUN_DAYS * 86_400_000))
-      let newest = cursor
+      newest = cursor
       let noContentSeen = 0
-      for (let page = 0; page < MAX_PAGES; page++) {
+      for (let page = 0; page < MAX_PAGES && timeLeft(ctx) > 10_000; page++) {
         const res = await getJson(ctx, token, `/channels/${channelId}/messages?after=${cursor}&limit=100`)
         if (!res || res.status !== 200 || !Array.isArray(res.json)) {
-          errors.push(`${channelId}: messages unreadable (${res?.status ?? 'network'})`)
-          await saveState(ctx, key, { error: `messages unreadable (${res?.status ?? 'network'})` })
+          channelError = `messages unreadable (${res?.status ?? 'network'})`
           break
         }
         const msgs = (res.json as DiscordMessage[]).filter((m) => /^\d+$/.test(m.id)).sort((a, b) => cmp(a.id, b.id))
@@ -120,13 +146,17 @@ export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly stri
           }
         }
         cursor = newest
+        // Save after every batch: a run cut off later keeps what it finished.
+        await saveState(ctx, key, { cursor: newest })
         if (stoppedEarly || msgs.length < 100) break
       }
       if (noContentSeen > 0 && noContentSeen === result.seen) result.notes = [...(result.notes ?? []), `${channelId}: messages came back without text (is the Message Content intent on?)`]
-      await saveState(ctx, key, { cursor: newest, error: null, stats: { seen: result.seen, matched: result.matched, queued: result.queued } })
     } catch (e) {
-      errors.push(`${channelId}: ${e instanceof Error ? e.message.slice(0, 100) : 'failed'}`)
+      channelError = e instanceof Error ? e.message.slice(0, 100) : 'failed'
     }
+    if (channelError) errors.push(`${channelId}: ${channelError}`)
+    // The final save keeps the error (it is what the Sources tab shows).
+    await saveState(ctx, key, { ...(newest ? { cursor: newest } : {}), error: channelError, stats: { seen: result.seen, matched: result.matched, queued: result.queued } })
   }
   if (errors.length) {
     result.ok = false

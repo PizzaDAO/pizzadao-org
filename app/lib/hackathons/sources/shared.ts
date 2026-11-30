@@ -22,6 +22,18 @@ export interface SourceCtx {
 
 export const timeLeft = (ctx: SourceCtx) => ctx.deadline - Date.now()
 
+/** generateStructured refuses a budget under this (see app/lib/ai/structured.ts). */
+export const MIN_MODEL_MS = 20_000
+/** Kept back from a source's own deadline so a call that runs to its limit still finishes inside it. */
+export const MODEL_MARGIN_MS = 3_000
+export const MAX_MODEL_MS = 45_000
+
+/** How long the next model call may take, or null when there is not enough time left for one. */
+export function modelBudget(ctx: SourceCtx): number | null {
+  const ms = Math.min(MAX_MODEL_MS, timeLeft(ctx) - MODEL_MARGIN_MS)
+  return ms >= MIN_MODEL_MS ? ms : null
+}
+
 /** Dry runs call the model at most this often (it costs money and writes nothing). */
 export const DRY_RUN_MODEL_CALLS = 5
 
@@ -34,7 +46,8 @@ export async function saveState(ctx: SourceCtx, key: string, patch: { cursor?: s
   if (ctx.dryRun) return
   const data = {
     lastRunAt: ctx.now,
-    lastError: patch.error ? patch.error.slice(0, 300) : null,
+    // lastError is only touched when the caller says something about it (a mid-run cursor save leaves it alone).
+    ...('error' in patch ? { lastError: patch.error ? patch.error.slice(0, 300) : null } : {}),
     ...(patch.cursor !== undefined ? { cursor: patch.cursor } : {}),
     ...(patch.stats ? { stats: patch.stats as Prisma.InputJsonValue } : {}),
   }
@@ -63,7 +76,8 @@ export async function ingestText(
   modelCalls: { n: number },
 ): Promise<boolean> {
   if (result.queued >= ctx.maxNew) return false
-  if (timeLeft(ctx) < 20_000) {
+  const budgetMs = modelBudget(ctx)
+  if (budgetMs === null) {
     result.notes = [...(result.notes ?? []), 'stopped: out of time']
     return false
   }
@@ -75,9 +89,22 @@ export async function ingestText(
     return true
   }
   modelCalls.n++
-  const fields = await (ctx.extract ?? extractHackathon)({ text: input.text, links: input.links, model: ctx.model, now: ctx.now })
-  if (!fields) {
+  const fields = await (ctx.extract ?? extractHackathon)({ text: input.text, links: input.links, model: ctx.model, now: ctx.now, budgetMs })
+  if (fields === 'error') {
+    // The model failed: leave the post unmarked so a later run tries it again.
     result.skipped++
+    return true
+  }
+  if (!fields) {
+    // Looked like a hackathon to the prefilter but is not one: remember that, so it is not sent to the model every run.
+    result.skipped++
+    if (!ctx.dryRun) {
+      await prisma.hackathonSighting
+        .create({ data: { source: input.source, sourceRef: input.sourceRef.slice(0, 200), sourceUrl: input.sourceUrl ?? null, excerpt: null, extracted: { noHackathon: true } } })
+        .catch((e) => {
+          if ((e as { code?: string })?.code !== 'P2002') throw e
+        })
+    }
     return true
   }
   await ingestOne(ctx, result, fields, {

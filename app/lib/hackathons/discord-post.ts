@@ -38,21 +38,35 @@ export interface RenderedPost {
 
 type Renderable = Pick<Hackathon, 'slug' | 'title' | 'organizer' | 'url' | 'summary' | 'online' | 'location' | 'startsAt' | 'endsAt' | 'registrationEndsAt' | 'submissionEndsAt' | 'prizeText'>
 
+/**
+ * Text from a feed or a message goes into the post as plain text: markdown (links, headings, lists, emphasis)
+ * is escaped and mentions are defused (<@id>, <@&id>, @everyone), so fetched fields can neither format nor ping.
+ */
+export function escapeDiscord(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\\*_~`|>#[\]()]/g, '\\$&')
+    .replace(/^([-+])/, '\\$1')
+    .replace(/</g, '\u2039')
+    .replace(/@/g, '@\u200b')
+}
+
 const ts = (d: Date, style: 'D' | 'R') => `<t:${Math.floor(d.getTime() / 1000)}:${style}>`
 
 /** The exact message for a hackathon. `roleIds` must already be filtered and capped by the caller. */
 export function renderHackathonPost(h: Renderable, roleIds: readonly string[], siteUrl: string = SITE_URL): RenderedPost {
   const lines: string[] = []
-  lines.push(`🍕 **${h.title}**${h.organizer ? ` by ${h.organizer}` : ''}`)
-  if (h.summary) lines.push(h.summary.length > 280 ? `${h.summary.slice(0, 277)}...` : h.summary)
+  lines.push(`🍕 **${escapeDiscord(h.title)}**${h.organizer ? ` by ${escapeDiscord(h.organizer)}` : ''}`)
+  if (h.summary) lines.push(escapeDiscord(h.summary.length > 280 ? `${h.summary.slice(0, 277)}...` : h.summary))
   const when: string[] = []
   if (h.startsAt && h.endsAt) when.push(`📅 ${ts(h.startsAt, 'D')} to ${ts(h.endsAt, 'D')}`)
   else if (h.startsAt) when.push(`📅 Starts ${ts(h.startsAt, 'D')}`)
   else if (h.endsAt) when.push(`📅 Ends ${ts(h.endsAt, 'D')}`)
   if (h.online) when.push('🌐 Online')
-  else if (h.location) when.push(`📍 ${h.location}`)
+  else if (h.location) when.push(`📍 ${escapeDiscord(h.location)}`)
   if (when.length) lines.push(when.join('  ·  '))
-  if (h.prizeText) lines.push(`🏆 ${h.prizeText}`)
+  if (h.prizeText) lines.push(`🏆 ${escapeDiscord(h.prizeText)}`)
   const deadlines: string[] = []
   if (h.registrationEndsAt) deadlines.push(`Register by ${ts(h.registrationEndsAt, 'R')}`)
   if (h.submissionEndsAt) deadlines.push(`Submit by ${ts(h.submissionEndsAt, 'R')}`)
@@ -81,10 +95,30 @@ export interface PostDeps {
   now?: Date
 }
 
-/** How many role-tagging posts went out in the last 7 days. */
-async function roleTagPostsThisWeek(now: Date): Promise<number> {
-  const rows = await prisma.hackathonEvent.findMany({ where: { kind: 'posted', at: { gte: new Date(now.getTime() - WEEK_MS) } }, select: { data: true } })
-  return rows.filter((r) => Array.isArray((r.data as { roles?: unknown } | null)?.roles) && ((r.data as { roles: unknown[] }).roles.length ?? 0) > 0).length
+const CAP_LOCK = 60431
+
+type Tx = Pick<typeof prisma, 'hackathon' | 'hackathonEvent'>
+
+/**
+ * Posts in the last 7 days that tagged roles, plus posts in flight or of unknown outcome that may have
+ * (another hackathon's open claim, or an uncertain failure nobody has resolved).
+ */
+async function roleTagPostsThisWeek(db: Tx, now: Date, exceptId: string): Promise<number> {
+  const rows = await db.hackathonEvent.findMany({ where: { kind: 'posted', at: { gte: new Date(now.getTime() - WEEK_MS) } }, select: { data: true } })
+  const posted = rows.filter((r) => Array.isArray((r.data as { roles?: unknown } | null)?.roles) && ((r.data as { roles: unknown[] }).roles.length ?? 0) > 0).length
+  const open = await db.hackathon.count({
+    where: { id: { not: exceptId }, postedAt: null, postMessageId: null, pingRoleIds: { isEmpty: false }, OR: [{ postClaimedAt: { not: null } }, { postError: { startsWith: 'uncertain:' } }] },
+  })
+  return posted + open
+}
+
+/** The roles a post may tag now: the allowlisted ones, unless this week's cap is used up. */
+function capRoles(wanted: string[], used: number, max: number, notes: string[]): string[] {
+  if (wanted.length && used >= max) {
+    notes.push(`weekly role-tag cap reached (${used}): posting without tagging roles`)
+    return []
+  }
+  return wanted
 }
 
 export async function postHackathon(id: string, actor: string, deps: PostDeps = {}): Promise<PostOutcome> {
@@ -100,16 +134,11 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
   const allow = new Set(settings.get('hackathons.pingRoleAllowlist'))
   const wanted = h.pingRoleIds.filter((r) => allow.has(r))
   const notes: string[] = []
-  let roles = wanted
+  const maxPings = settings.get('hackathons.maxRolePingsPerWeek')
   if (h.pingRoleIds.length > wanted.length) notes.push('some chosen roles are no longer in the allowlist and were dropped')
-  if (roles.length) {
-    const used = await roleTagPostsThisWeek(now)
-    if (used >= settings.get('hackathons.maxRolePingsPerWeek')) {
-      roles = []
-      notes.push(`weekly role-tag cap reached (${used}): posting without tagging roles`)
-    }
-  }
-  const rendered = renderHackathonPost(h, roles)
+  // For the preview (and the dry run): the roles as the cap stands now. The live post decides again under a lock.
+  let roles = capRoles(wanted, wanted.length ? await roleTagPostsThisWeek(prisma, now, id) : 0, maxPings, notes)
+  let rendered = renderHackathonPost(h, roles)
 
   // Why this would be a dry run.
   const channelId = await savedChannelId('discord.hackathonsChannelId')
@@ -125,12 +154,35 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
     return { ok: true, mode: 'dry-run', why, rendered, roles, notes }
   }
 
-  // Claim: only one request may post (a double click, two reviewers, a retry).
-  const claimed = await prisma.hackathon.updateMany({
-    where: { id, postedAt: null, postMessageId: null, OR: [{ postClaimedAt: null }, { postClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_MS) } }] },
-    data: { postClaimedAt: now, postError: null },
+  // A claim older than the timeout means a post that may or may not have gone out: a person decides, we never re-claim it.
+  const expired = await prisma.hackathon.updateMany({
+    where: { id, postedAt: null, postMessageId: null, postClaimedAt: { lt: new Date(now.getTime() - CLAIM_STALE_MS) } },
+    data: { postClaimedAt: null, postError: 'uncertain: claim expired' },
   })
-  if (claimed.count === 0) return { ok: false, reason: 'already_posting' }
+  if (expired.count > 0) {
+    await prisma.hackathonEvent.create({ data: { hackathonId: id, actor, kind: 'post_failed', via: 'admin', data: { reason: 'claim expired', uncertain: true } } })
+    return { ok: false, reason: 'uncertain_needs_a_person', uncertain: true }
+  }
+
+  // Claim (one request may post: a double click, two reviewers, a retry) and decide the roles in one step,
+  // under a lock, so two posts cannot both fit under the weekly cap.
+  const claimNotes: string[] = []
+  const claim = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(${CAP_LOCK})`
+    const used = wanted.length ? await roleTagPostsThisWeek(tx as unknown as Tx, now, id) : 0
+    const finalRoles = capRoles(wanted, used, maxPings, claimNotes)
+    const r = await tx.hackathon.updateMany({
+      where: { id, postedAt: null, postMessageId: null, postClaimedAt: null, OR: [{ postError: null }, { NOT: { postError: { startsWith: 'uncertain:' } } }] },
+      data: { postClaimedAt: now, postError: null },
+    })
+    return { claimed: r.count > 0, roles: finalRoles }
+  })
+  if (!claim.claimed) return { ok: false, reason: 'already_posting' }
+  if (claim.roles.length !== roles.length) {
+    roles = claim.roles
+    rendered = renderHackathonPost(h, roles)
+    notes.push(...claimNotes)
+  }
 
   const doFetch = deps.fetchImpl ?? fetch
   let messageId = ''
@@ -153,7 +205,7 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
       messageId = body.id
       targetChannel = body.id
     } else {
-      const sent = await postDiscordMessage({ kind: 'bot', channelId, botToken: token as string }, { content: rendered.content, components: rendered.components, allowed_mentions: rendered.allowed_mentions }, { fetchImpl: doFetch })
+      const sent = await postDiscordMessage({ kind: 'bot', channelId, botToken: token as string }, { content: rendered.content, components: rendered.components, allowed_mentions: rendered.allowed_mentions }, { fetchImpl: ((u: string, init?: RequestInit) => doFetch(u, { ...init, signal: AbortSignal.timeout(10_000) })) as typeof fetch })
       if (!sent.id) throw new DiscordPostError('post gave no id', 502)
       messageId = sent.id
     }
@@ -182,8 +234,11 @@ export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): P
   if (!h || !h.postMessageId || !h.postChannelId || h.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
   const settings = await loadSettings()
   if (settings.readFailed || env.VERCEL_ENV !== 'production' || !resolveToggle('hackathons.postEnabled', settings, env) || !env.DISCORD_BOT_TOKEN) return { edited: false, reason: 'posting_off' }
-  const allow = new Set(settings.get('hackathons.pingRoleAllowlist'))
-  const rendered = renderHackathonPost(h, h.pingRoleIds.filter((r) => allow.has(r)))
+  // The roles the post actually went out with (the weekly cap may have removed some): an edit never adds them back.
+  const posted = await prisma.hackathonEvent.findFirst({ where: { hackathonId: id, kind: 'posted' }, orderBy: { at: 'desc' }, select: { data: true } })
+  const sent = (posted?.data as { roles?: unknown } | null)?.roles
+  const roles = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : []
+  const rendered = renderHackathonPost(h, roles)
   if (rendered.hash === h.postHash) return { edited: false, reason: 'unchanged' }
   try {
     await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken: env.DISCORD_BOT_TOKEN }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
@@ -196,13 +251,15 @@ export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): P
 
 /** A person checked Discord after an uncertain failure: record the message that did go out, or clear the flag to try again. */
 export async function resolveUncertainPost(id: string, input: { messageId?: string; channelId?: string; reset?: boolean }, actor: string): Promise<{ ok: boolean; error?: string }> {
-  const h = await prisma.hackathon.findUnique({ where: { id }, select: { postError: true } })
+  const h = await prisma.hackathon.findUnique({ where: { id }, select: { postError: true, pingRoleIds: true } })
   if (!h?.postError?.startsWith('uncertain:')) return { ok: false, error: 'Nothing to resolve' }
   if (input.reset) {
     await prisma.hackathon.update({ where: { id }, data: { postError: null, postClaimedAt: null } })
   } else if (input.messageId && /^\d{5,25}$/.test(input.messageId)) {
     const channel = input.channelId && /^\d{5,25}$/.test(input.channelId) ? input.channelId : await savedChannelId('discord.hackathonsChannelId')
     await prisma.hackathon.update({ where: { id }, data: { postMessageId: input.messageId, postChannelId: channel || null, postedAt: new Date(), postError: null, postClaimedAt: null } })
+    // It may have tagged the chosen roles: count it against the weekly cap, and keep its roles for later edits.
+    await prisma.hackathonEvent.create({ data: { hackathonId: id, actor, kind: 'posted', via: 'admin', data: { roles: h.pingRoleIds, resolved: true } } })
   } else return { ok: false, error: 'Give the id of the message that was posted, or choose to try again' }
   await prisma.hackathonEvent.create({ data: { hackathonId: id, actor, kind: 'post_resolved', via: 'admin', data: { reset: !!input.reset } } })
   return { ok: true }

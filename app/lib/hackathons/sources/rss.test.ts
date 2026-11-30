@@ -2,9 +2,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { clearRobotsCache } from '../http'
+import { clearRobotsCache, netDeps } from '../http'
 import { fetchRssItems, parseFeed, rssBlocks } from './rss'
 
+netDeps.lookup = async () => ['93.184.216.34']
 const feed = readFileSync(join(process.cwd(), 'app/lib/hackathons/__fixtures__/feed.xml'), 'utf8')
 beforeEach(() => clearRobotsCache())
 

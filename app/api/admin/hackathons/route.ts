@@ -10,7 +10,7 @@ import { revalidateHackathons } from '@/app/lib/hackathons/revalidate'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 /** The review queue, the approved list and the sources' health. */
 export async function GET() {
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
       case 'runSources': {
         const only = Array.isArray(body.only) ? body.only.filter((n): n is SourceName => (SOURCE_NAMES as readonly string[]).includes(String(n))) : undefined
         // Always a dry run from here (even in production): the cron is the only writer.
-        const results = await runHackathonSources({ only, force: true, dryRun: true, budgetMs: 50_000 })
+        const results = await runHackathonSources({ only, force: true, dryRun: true, budgetMs: 100_000 })
         return json({ dryRun: true, results })
       }
       default:

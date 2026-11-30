@@ -31,6 +31,7 @@ describe('runCallsSource', () => {
     await runCallsSource(ctx())
     const args = p.callRecording.findMany.mock.calls[0][0]
     expect(args.where.publishedAt).toEqual({ not: null })
+    expect(args.where.status).toBe('PUBLISHED')
     expect(args.select.transcript).toBeUndefined()
     expect(Object.keys(args.select).sort()).toEqual(['actionItems', 'id', 'summary'])
   })

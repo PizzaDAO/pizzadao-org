@@ -91,7 +91,7 @@ Set isHackathon to true only for a specific named event. Chatter that merely use
 export async function extractHackathon(
   input: { text: string; links: readonly string[]; model: string; now?: Date; budgetMs?: number },
   generate: typeof generateStructured = generateStructured,
-): Promise<CandidateFields | null> {
+): Promise<CandidateFields | null | 'error'> {
   const now = input.now ?? new Date()
   try {
     const out = await generate({
@@ -105,6 +105,7 @@ export async function extractHackathon(
     return sanitizeExtraction(out, input.links, now)
   } catch (err) {
     console.warn('[hackathons] extraction failed:', err instanceof Error ? err.message.slice(0, 200) : 'unknown')
-    return null
+    // Not "no hackathon": the caller must not remember this post as read.
+    return 'error'
   }
 }

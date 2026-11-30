@@ -37,6 +37,12 @@ describe('confirmSubmission', () => {
     expect(p.hackathonEvent.create.mock.calls[0][0].data).toMatchObject({ kind: 'submission_confirmed', actor: 'rev1' })
   })
 
+  it('a reviewer cannot confirm a submission that lists their own Discord id', async () => {
+    expect(await confirmSubmission(input, A)).toMatchObject({ ok: false, status: 403 })
+    expect(p.hackathonTeam.create).not.toHaveBeenCalled()
+    expect(emit).not.toHaveBeenCalled()
+  })
+
   it('validates members, names and https links before anything is written', async () => {
     for (const bad of [
       { ...input, memberDiscordIds: [] },

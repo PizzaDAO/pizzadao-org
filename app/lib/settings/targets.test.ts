@@ -29,6 +29,7 @@ const ROLE = '900000000000000003'
 const CAPO = '839206162837798945'
 const LEONARDO = '815269418305191946'
 const DPR = '812131585327235113'
+const FORUM = '900000000000000004'
 const OUTSIDER = '999999999999999999'
 
 beforeEach(() => {
@@ -38,6 +39,7 @@ beforeEach(() => {
   channels.mockResolvedValue([
     { id: CHAN, name: 'general', type: 0 },
     { id: VOICE, name: 'call', type: 2 },
+    { id: FORUM, name: 'hackathons', type: 15 },
   ])
   roles.mockResolvedValue([{ id: ROLE, name: 'Helper' }])
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -55,6 +57,14 @@ describe('checkTargets (save-time resolution)', () => {
     await expect(checkTargets('discord.callVoiceChannelId', VOICE)).resolves.toBeUndefined()
     await expect(checkTargets('discord.callVoiceChannelId', CHAN)).rejects.toThrow(/not a voice channel/)
     await expect(checkTargets('discord.missionReviewChannelId', VOICE)).rejects.toThrow(/not a text channel/)
+  })
+
+  it('only the hackathons channel setting (kind forum) may name a forum channel; every other text setting still refuses one', async () => {
+    await expect(checkTargets('discord.hackathonsChannelId', FORUM)).resolves.toBeUndefined()
+    await expect(checkTargets('discord.hackathonsChannelId', CHAN)).resolves.toBeUndefined()
+    await expect(checkTargets('discord.hackathonsChannelId', VOICE)).rejects.toThrow(/text or forum channel/)
+    await expect(checkTargets('discord.announceChannelId', FORUM)).rejects.toThrow(/not a text channel/)
+    await expect(checkTargets('discord.missionReviewChannelId', FORUM)).rejects.toThrow(/not a text channel/)
   })
 
   it('rejects the save (never stores it unchecked) when Discord cannot be asked', async () => {

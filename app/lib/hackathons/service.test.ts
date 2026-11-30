@@ -4,10 +4,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/app/lib/db')
 vi.mock('@/app/lib/settings', () => ({ getSetting: vi.fn(async () => ['777777777777777777']) }))
 const unfurl = vi.hoisted(() => vi.fn(async () => ({ title: 'Page Title', description: 'Page description' })))
-vi.mock('@/app/lib/mission-verify/unfurl', () => ({ unfurlProof: unfurl }))
+vi.mock('@/app/lib/mission-verify/unfurl', () => ({ unfurlProof: unfurl, isSafePublicUrl: async () => true }))
 
 import { prisma } from '@/app/lib/db'
-import { clearRobotsCache } from './http'
+import { clearRobotsCache, netDeps } from './http'
 import { addManual, approveHackathon, buildEditData, editHackathon, mergeHackathon, rejectHackathon } from './service'
 
 const p = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>
@@ -17,6 +17,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   startsAt: null, registrationEndsAt: null, ...over,
 })
 
+netDeps.lookup = async () => ['93.184.216.34']
 beforeEach(() => {
   vi.clearAllMocks()
   clearRobotsCache()

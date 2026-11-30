@@ -82,7 +82,7 @@ export async function runTelegramChannel(ctx: SourceCtx, channel: string, rssFee
     posts.push(...page.posts)
     // First run: one more page back. Later runs: keep going back only while everything on the page is new.
     const pages = cursor === 0 ? 2 : 4
-    for (let i = 1; i < pages && page.ok && page.oldest && (cursor === 0 || page.oldest > cursor) && timeLeft(ctx) > 25_000; i++) {
+    for (let i = 1; i < pages && page.ok && page.oldest && (cursor === 0 || page.oldest > cursor) && timeLeft(ctx) > 12_000; i++) {
       page = await fetchPreviewPage(ctx.fetchImpl, channel, page.oldest)
       if (page.ok) posts.push(...page.posts)
     }

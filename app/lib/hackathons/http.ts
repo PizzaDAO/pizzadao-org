@@ -4,12 +4,19 @@
  * Nothing here logs in, solves a bot check or sends cookies: a site that shows a challenge is skipped.
  */
 import { fetchCapped, type CappedResponse } from '@/app/lib/mission-verify/net'
+import { isSafePublicUrl, type Lookup } from '@/app/lib/mission-verify/unfurl'
 
 export const HACKATHON_USER_AGENT = 'PizzaDAOHackathonBot/1.0 (+https://pizzadao.org/hackathons)'
 export const SOURCE_TIMEOUT_MS = 8000
 export const SOURCE_MAX_BYTES = 1024 * 1024
 
 export type Fetch = typeof fetch
+
+/** Test hook: the DNS lookup behind the "is this a public address" check (the default is real DNS). */
+export const netDeps: { lookup?: Lookup } = {}
+
+/** https, no credentials, and the host (and everything it resolves to) is a public address. */
+export const isPublicTarget = (url: string) => isSafePublicUrl(url, netDeps.lookup)
 
 export interface RobotsGroup {
   agents: string[]
@@ -94,9 +101,10 @@ export async function robotsAllows(fetchImpl: Fetch, rawUrl: string, now: number
     return { ok: false, reason: 'bad_url' }
   }
   const origin = u.origin
+  if (!(await isPublicTarget(origin))) return { ok: false, reason: 'unsafe_address' }
   let entry = robotsCache.get(origin)
   if (!entry || now - entry.at > ROBOTS_TTL_MS) {
-    const res = await fetchCapped(fetchImpl, `${origin}/robots.txt`, { headers: { 'User-Agent': HACKATHON_USER_AGENT, Accept: 'text/plain' } }, { timeoutMs: SOURCE_TIMEOUT_MS, maxBytes: 200 * 1024 })
+    const res = await fetchCapped(fetchImpl, `${origin}/robots.txt`, { headers: { 'User-Agent': HACKATHON_USER_AGENT, Accept: 'text/plain' }, redirect: 'manual', credentials: 'omit' }, { timeoutMs: SOURCE_TIMEOUT_MS, maxBytes: 200 * 1024 })
     let groups: RobotsGroup[] | 'blocked'
     if (!res) groups = 'blocked'
     else if (res.status === 404 || res.status === 410) groups = []
@@ -113,28 +121,48 @@ export interface PoliteResult {
   res: CappedResponse
 }
 
-export type PoliteError = 'robots' | 'network' | 'bot_check' | 'http'
+export type PoliteError = 'robots' | 'network' | 'bot_check' | 'http' | 'unsafe'
 
-/** GET (or a JSON POST) a public page: robots first, then a capped request. Returns the response or why not. */
+const MAX_HOPS = 3
+
+/**
+ * GET (or a JSON POST) a public page: the address must be public, robots.txt must allow it, then a capped
+ * request. Redirects are followed by hand (at most 3 hops, GET only), and every hop is checked the same way.
+ */
 export async function politeFetch(
   fetchImpl: Fetch,
   url: string,
   opts: { method?: 'GET' | 'POST'; body?: unknown; accept?: string; skipRobots?: boolean; maxBytes?: number; timeoutMs?: number } = {},
 ): Promise<{ ok: true; res: CappedResponse } | { ok: false; error: PoliteError; detail?: string }> {
-  if (!opts.skipRobots) {
-    const allowed = await robotsAllows(fetchImpl, url)
-    if (!allowed.ok) return { ok: false, error: allowed.reason === 'disallowed_by_robots' ? 'robots' : 'bot_check', detail: allowed.reason }
-  }
   const headers: Record<string, string> = { 'User-Agent': HACKATHON_USER_AGENT, Accept: opts.accept ?? 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5' }
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
-  const res = await fetchCapped(
-    fetchImpl,
-    url,
-    { method: opts.method ?? 'GET', headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}), redirect: 'follow', credentials: 'omit' },
-    { timeoutMs: opts.timeoutMs ?? SOURCE_TIMEOUT_MS, maxBytes: opts.maxBytes ?? SOURCE_MAX_BYTES },
-  )
-  if (!res) return { ok: false, error: 'network' }
-  if (looksLikeBotCheck(res.status, res.text)) return { ok: false, error: 'bot_check', detail: `http ${res.status}` }
-  if (!res.ok) return { ok: false, error: 'http', detail: `http ${res.status}` }
-  return { ok: true, res }
+  let target = url
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    if (!(await isPublicTarget(target))) return { ok: false, error: 'unsafe', detail: 'unsafe_address' }
+    if (!opts.skipRobots || hop > 0) {
+      const allowed = await robotsAllows(fetchImpl, target)
+      if (!allowed.ok) return { ok: false, error: allowed.reason === 'disallowed_by_robots' ? 'robots' : allowed.reason === 'unsafe_address' ? 'unsafe' : 'bot_check', detail: allowed.reason }
+    }
+    const res = await fetchCapped(
+      fetchImpl,
+      target,
+      { method: opts.method ?? 'GET', headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}), redirect: 'manual', credentials: 'omit' },
+      { timeoutMs: opts.timeoutMs ?? SOURCE_TIMEOUT_MS, maxBytes: opts.maxBytes ?? SOURCE_MAX_BYTES },
+    )
+    if (!res) return { ok: false, error: 'network' }
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location')
+      if (!location || opts.method === 'POST' || hop === MAX_HOPS) return { ok: false, error: 'http', detail: `http ${res.status}` }
+      try {
+        target = new URL(location, target).toString()
+      } catch {
+        return { ok: false, error: 'http', detail: 'bad_redirect' }
+      }
+      continue
+    }
+    if (looksLikeBotCheck(res.status, res.text)) return { ok: false, error: 'bot_check', detail: `http ${res.status}` }
+    if (!res.ok) return { ok: false, error: 'http', detail: `http ${res.status}` }
+    return { ok: true, res }
+  }
+  return { ok: false, error: 'http', detail: 'too_many_redirects' }
 }
