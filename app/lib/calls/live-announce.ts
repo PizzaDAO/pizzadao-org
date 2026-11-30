@@ -20,7 +20,8 @@ import { loadSettings, type Settings } from '@/app/lib/settings'
 import { resolveToggle } from '@/app/lib/settings/toggles'
 import { editDiscordMessage, postDiscordMessage } from '@/app/lib/discord-rest'
 import { enqueueMirror, targetCityKeys, type EnqueueInput, type EnqueueResult } from '@/app/lib/telegram/city-posts'
-import { telegramSendAllowed } from '@/app/lib/telegram/rsv-client'
+import { cityGroups, telegramSendAllowed } from '@/app/lib/telegram/rsv-client'
+import { fetchCityTimezones, mergeTimezones, pickAwakeCities } from './awake-cities'
 import { normalizeStreamLink } from './live-state'
 import { parseRoleLines } from './live-access'
 import { parseCrewAliases } from '@/app/lib/settings/registry'
@@ -157,6 +158,10 @@ export interface AnnounceRow {
   streamLink: string | null
   /** The random Telegram group picked for this call (null = none). */
   randomCityKey: string | null
+  /** The daytime city groups picked for this call (calls.liveAwakeCitiesEnabled); the first is also randomCityKey. */
+  extraCityKeys?: string[]
+  /** When the hosts-chat reminder was queued (calls.liveHostsChatWaitEnabled); null = not yet. */
+  hostsChatQueuedAt?: Date | null
   source: string
   startedAt: Date
   reminderDueAt: Date
@@ -171,6 +176,8 @@ export interface LiveStore {
   release(key: string): Promise<void>
   /** Mark the reminder queued; true only for the one caller that did it. */
   claimReminder(key: string, now: Date): Promise<boolean>
+  /** Mark the hosts-chat reminder queued; true only for the one caller that did it. */
+  claimHostsChat(key: string, now: Date): Promise<boolean>
   dueReminders(now: Date, onlyKey?: string): Promise<AnnounceRow[]>
   setSessionStream(sessionId: string, link: string): Promise<void>
   /** The random groups picked for the most recent calls, newest first (at most `limit`). */
@@ -198,6 +205,10 @@ export const prismaLiveStore: LiveStore = {
     const r = await prisma.callLiveAnnounce.updateMany({ where: { occurrenceKey: key, reminderQueuedAt: null }, data: { reminderQueuedAt: now } })
     return r.count === 1
   },
+  async claimHostsChat(key, now) {
+    const r = await prisma.callLiveAnnounce.updateMany({ where: { occurrenceKey: key, hostsChatQueuedAt: null }, data: { hostsChatQueuedAt: now } })
+    return r.count === 1
+  },
   dueReminders: (now, onlyKey) =>
     prisma.callLiveAnnounce.findMany({
       where: {
@@ -212,8 +223,8 @@ export const prismaLiveStore: LiveStore = {
   },
   async recentRandomCities(limit) {
     if (limit <= 0) return []
-    const rows = await prisma.callLiveAnnounce.findMany({ orderBy: { startedAt: 'desc' }, take: limit, select: { randomCityKey: true } })
-    return rows.map((r) => r.randomCityKey).filter((k): k is string => !!k)
+    const rows = await prisma.callLiveAnnounce.findMany({ orderBy: { startedAt: 'desc' }, take: limit, select: { randomCityKey: true, extraCityKeys: true } })
+    return rows.flatMap((r) => [...(r.extraCityKeys.length ? r.extraCityKeys : r.randomCityKey ? [r.randomCityKey] : [])])
   },
 }
 
@@ -236,6 +247,11 @@ export function pickRandomCity(pool: readonly string[], recent: readonly string[
   return null
 }
 
+async function defaultDirectory(env: Env): Promise<string[]> {
+  const r = await cityGroups({ env }).catch(() => null)
+  return r && r.ok ? r.groups.filter((g) => g.hasChat).map((g) => g.cityKey) : []
+}
+
 export interface LiveDeps {
   store?: LiveStore
   settings?: Settings
@@ -252,6 +268,10 @@ export interface LiveDeps {
   random?: () => number
   /** The Discord event of the call channel, for a session whose recorder did not report an event id. */
   resolveEvent?: (channelId: string) => Promise<{ id: string; startsAt: Date } | null>
+  /** City key to IANA time zone (tests); the default reads the public Global Pizza Party event list. */
+  timezones?: () => Promise<Map<string, string>>
+  /** Every directory city that has a chat (tests); the default reads the city directory. */
+  directory?: () => Promise<string[]>
 }
 
 /** A live post stays queued this long after the call started (then it is dropped, not sent late). */
@@ -260,6 +280,18 @@ const WAIT_FOR_WINNER_MS = 5_000
 
 // ---------------------------------------------------------------------------------------------
 // Announce
+
+/** The hosts chat's city key when the "wait for the tweet" switch is on and a key is set, else null. */
+function hostsChatKey(settings: Settings, env: Env): string | null {
+  if (!resolveToggle('calls.liveHostsChatWaitEnabled', settings, env)) return null
+  return ((settings.get('calls.liveHostsChatCity') as string | undefined) ?? '').trim().toLowerCase() || null
+}
+
+/** A stream link that is a tweet (`/status/<id>`): the only kind the hosts can repost and reply to. */
+export function tweetLinkOf(link: string | null | undefined): string | null {
+  const n = normalizeStreamLink(link)
+  return n && /\/status\/\d+\/?$/.test(n) ? n : null
+}
 
 export type LiveStatus = 'posted' | 'already' | 'edited' | 'off' | 'preview' | 'no-occurrence' | 'error'
 
@@ -362,7 +394,32 @@ export async function runLiveAnnounce(
     telegramSendAllowed(env) &&
     resolveToggle('telegram.cityPostsEnabled', settings, env) &&
     !!renderTemplate(settings.get('calls.liveAnnounceTelegramTemplate'), buildVars(row, 'plain', env))
-  if (pool.length && telegramOn) {
+  const awakeOn = telegramOn && resolveToggle('calls.liveAwakeCitiesEnabled', settings, env)
+  if (awakeOn) {
+    try {
+      const fixed = targetCityKeys('live', null, settings)
+      const hostsKey = hostsChatKey(settings, env)
+      const names = pool.length ? pool : settings.get('calls.liveAwakeUseDirectory') ? await (deps.directory ?? defaultDirectory)(env) : []
+      const tz = mergeTimezones(names.length ? await (deps.timezones ?? (() => fetchCityTimezones(env)))() : new Map(), settings.get('calls.liveCityTimezones') as string)
+      const noRepeat = (settings.get('calls.liveRandomCityNoRepeat') as number | undefined) ?? 0
+      const recent = await store.recentRandomCities(noRepeat)
+      row.extraCityKeys = pickAwakeCities({
+        pool: names,
+        tzByKey: tz,
+        now,
+        fromHour: settings.get('calls.liveAwakeFromHour') as number,
+        toHour: settings.get('calls.liveAwakeToHour') as number,
+        count: settings.get('calls.liveAwakeCityCount') as number,
+        recent,
+        fixed: hostsKey ? [...fixed, hostsKey] : fixed,
+        pickOne: pickRandomCity,
+        random: deps.random,
+      })
+      row.randomCityKey = row.extraCityKeys[0] ?? null
+    } catch (err) {
+      console.error('[live-announce] daytime city pick failed:', err instanceof Error ? err.message : err)
+    }
+  } else if (pool.length && telegramOn) {
     try {
       const noRepeat = (settings.get('calls.liveRandomCityNoRepeat') as number | undefined) ?? 0
       const recent = await store.recentRandomCities(noRepeat)
@@ -422,7 +479,15 @@ export async function runLiveAnnounce(
   const tgText = renderTemplate(settings.get('calls.liveAnnounceTelegramTemplate'), buildVars(row, 'plain', env))
   if (tgText) {
     const q = await (deps.enqueue ?? enqueueMirror)(
-      { kind: 'live', sourceId: key, text: tgText, ...(row.randomCityKey ? { extraCityKeys: [row.randomCityKey] } : {}), expiresAt: new Date(input.ctx.startedAt.getTime() + LIVE_POST_TTL_MS) },
+      {
+        kind: 'live',
+        sourceId: key,
+        text: tgText,
+        ...(row.extraCityKeys?.length ? { extraCityKeys: row.extraCityKeys } : row.randomCityKey ? { extraCityKeys: [row.randomCityKey] } : {}),
+        // The hosts chat gets its own reminder once the call tweet is known (runHostsChatReminder).
+        ...(hostsChatKey(settings, env) ? { excludeCityKeys: [hostsChatKey(settings, env)!] } : {}),
+        expiresAt: new Date(input.ctx.startedAt.getTime() + LIVE_POST_TTL_MS),
+      },
       env,
     )
     result.telegramQueued = q.queued
@@ -467,13 +532,52 @@ export async function runLiveReminders(deps: LiveDeps = {}, onlyKey?: string): P
     const text = renderTemplate(settings.get('calls.liveReminderTemplate'), buildVars(row, 'plain', env))
     if (text) {
       const q = await (deps.enqueue ?? enqueueMirror)(
-        { kind: 'liverem', sourceId: row.occurrenceKey, text, sendAfter: row.reminderDueAt, expiresAt: new Date(row.startedAt.getTime() + LIVE_POST_TTL_MS) },
+        { kind: 'liverem', sourceId: row.occurrenceKey, text, ...(hostsChatKey(settings, env) ? { excludeCityKeys: [hostsChatKey(settings, env)!] } : {}), sendAfter: row.reminderDueAt, expiresAt: new Date(row.startedAt.getTime() + LIVE_POST_TTL_MS) },
         env,
       )
       if (q.queued > 0) await deps.kick?.().catch(() => undefined)
     }
   }
   return handled
+}
+
+// ---------------------------------------------------------------------------------------------
+// Hosts chat: the reminder that waits for the call tweet
+
+/**
+ * Queue the hosts-chat reminder once: as soon as a tweet link is known (the stream link, when it is a
+ * /status/ link), or when the longest wait has passed (with no link, if calls.liveHostsChatWithoutTweet).
+ * Claimed with a conditional update, so concurrent ticks queue it once. Never throws.
+ */
+export async function runHostsChatReminder(key: string, session: { streamLink: string | null }, deps: LiveDeps = {}): Promise<'queued' | 'waiting' | 'off' | 'done'> {
+  try {
+    const env = deps.env ?? process.env
+    if (!liveAnnounceMayPost(env)) return 'off'
+    const settings = deps.settings ?? (await loadSettings())
+    const hostsKey = hostsChatKey(settings, env)
+    if (!hostsKey) return 'off'
+    const store = deps.store ?? prismaLiveStore
+    const now = (deps.now ?? (() => new Date()))()
+    const row = await store.get(key)
+    if (!row || row.hostsChatQueuedAt) return 'done'
+    const age = now.getTime() - row.startedAt.getTime()
+    if (age > LIVE_POST_TTL_MS) return 'done'
+    const tweetLink = tweetLinkOf(row.streamLink) ?? tweetLinkOf(session.streamLink)
+    const waited = age >= (settings.get('calls.liveHostsChatWaitMinutes') as number) * 60_000
+    if (!tweetLink && !(waited && settings.get('calls.liveHostsChatWithoutTweet'))) return 'waiting'
+    const text = renderTemplate(settings.get('calls.liveHostsChatTemplate') as string, { ...buildVars(row, 'plain', env), tweetLink: tweetLink ?? '' })
+    if (!text) return 'done'
+    if (!(await store.claimHostsChat(key, now))) return 'done'
+    const q = await (deps.enqueue ?? enqueueMirror)(
+      { kind: 'livehost', sourceId: key, text, extraCityKeys: [hostsKey], expiresAt: new Date(row.startedAt.getTime() + LIVE_POST_TTL_MS) },
+      env,
+    )
+    if (q.queued > 0) await deps.kick?.().catch(() => undefined)
+    return 'queued'
+  } catch (err) {
+    console.error('[live-announce] hosts chat reminder failed:', err instanceof Error ? err.message : err)
+    return 'off'
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -520,6 +624,7 @@ export async function liveAnnounceTick(s: TickSession | null, deps: LiveDeps = {
     }
     const key = occurrenceKey(ctx, env)
     if (key) await runLiveReminders({ ...deps, settings, env }, key)
+    if (key) await runHostsChatReminder(key, { streamLink: s.streamLinkOverride ?? s.streamLink }, { ...deps, settings, env })
   } catch (err) {
     console.error('[live-announce] tick failed:', err instanceof Error ? err.message : err)
   }

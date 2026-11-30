@@ -26,6 +26,7 @@ import { CREWS_SETTINGS } from './crews-settings'
 import { SITE_SETTINGS } from './site-settings'
 import { LANE_SETTINGS } from './lane-settings'
 import { CALL_UPDATES_SETTINGS } from './call-updates-settings'
+import { CALL_AUTOMATION_SETTINGS } from './call-automation-settings'
 import { MEMBERS_SETTINGS } from './members-settings'
 import { MARKETING_SETTINGS } from './marketing-settings'
 import { EDUCATION_SETTINGS } from './education-settings'
@@ -2826,6 +2827,7 @@ export const SETTINGS = {
   ...SITE_SETTINGS,
   ...LANE_SETTINGS,
   ...CALL_UPDATES_SETTINGS,
+  ...CALL_AUTOMATION_SETTINGS,
   ...MEMBERS_SETTINGS,
   ...MARKETING_SETTINGS,
   ...NEWSLETTER_SETTINGS,

@@ -22,7 +22,7 @@ import { resolveToggle, toggleEnabled, type ToggleKey } from '@/app/lib/settings
 import { parseCityKeys } from '@/app/lib/settings/telegram-settings'
 import { cityPost, telegramSendAllowed, type CityPostResult } from './rsv-client'
 
-export type MirrorKind = 'recap' | 'agenda' | 'announce' | 'session' | 'live' | 'liverem'
+export type MirrorKind = 'recap' | 'agenda' | 'announce' | 'session' | 'live' | 'liverem' | 'livehost'
 
 const KIND_TOGGLE: Record<MirrorKind, ToggleKey> = {
   recap: 'telegram.recapMirrorEnabled',
@@ -32,6 +32,8 @@ const KIND_TOGGLE: Record<MirrorKind, ToggleKey> = {
   // "We're live" posts and their reminder have their own calls.* switches (live-announce.ts); only the master switch applies here.
   live: 'telegram.cityPostsEnabled',
   liverem: 'telegram.cityPostsEnabled',
+  // The hosts-chat reminder (waits for the call tweet): gated by calls.liveHostsChatWaitEnabled before it is queued.
+  livehost: 'telegram.cityPostsEnabled',
 }
 
 /** The proxy rejects text over 3500 characters. */
@@ -61,6 +63,8 @@ export function toPlainPost(text: string, link: string = SITE_URL): string {
 
 /** The city keys a post of this kind goes to (empty = none). */
 export function targetCityKeys(kind: MirrorKind, crewId: string | null | undefined, settings: Settings): string[] {
+  // Only the extra key it is queued with (the hosts chat).
+  if (kind === 'livehost') return []
   if (kind === 'live' || kind === 'liverem') {
     const own = (settings.get(kind === 'live' ? 'calls.liveTelegramCityKeys' : 'calls.liveReminderCityKeys') as string[]).map((k) => k.trim().toLowerCase()).filter(Boolean)
     const live = (settings.get('calls.liveTelegramCityKeys') as string[]).map((k) => k.trim().toLowerCase()).filter(Boolean)
@@ -83,6 +87,8 @@ export interface EnqueueInput {
   crewLabel?: string | null
   /** Extra city keys added to the live announcement's own groups (its random group). */
   extraCityKeys?: string[]
+  /** City keys left out of the targets (the hosts chat, while its own reminder waits for the tweet). */
+  excludeCityKeys?: string[]
   /** The Discord text (markup is converted here). */
   text: string
   /** Agendas: the event start. Others: now + telegram.postMaxAgeHours. */
@@ -104,7 +110,8 @@ export async function enqueueMirror(input: EnqueueInput, env: Record<string, str
     if (!resolveToggle('telegram.cityPostsEnabled', settings, env) || !resolveToggle(KIND_TOGGLE[input.kind], settings, env)) {
       return { queued: 0, reason: 'switch-off' }
     }
-    const cities = [...new Set([...targetCityKeys(input.kind, input.crewId, settings), ...(input.kind === 'live' ? (input.extraCityKeys ?? []) : [])])]
+    const skip = new Set((input.excludeCityKeys ?? []).map((k) => k.trim().toLowerCase()))
+    const cities = [...new Set([...targetCityKeys(input.kind, input.crewId, settings), ...(input.kind === 'live' || input.kind === 'livehost' ? (input.extraCityKeys ?? []) : [])])].filter((k) => !skip.has(k))
     if (cities.length === 0) return { queued: 0, reason: 'no-cities' }
     const text = toPlainPost(input.text)
     if (!text) return { queued: 0, reason: 'empty' }

@@ -24,6 +24,7 @@ import { resolvePfpUrlsAsync } from '@/app/lib/pfp'
 import { DEFAULT_PFP_URL } from '@/app/lib/pfp-default'
 import { updatesEnabled } from '@/app/lib/call-updates/run'
 import { resolveToggle } from '@/app/lib/settings/toggles'
+import { xAmplifyFor } from './x-intent'
 
 export interface PublicLive {
   /** The recorder session id: actions and cursors name the call they are for. */
@@ -113,6 +114,10 @@ export interface MemberCall extends PublicLive {
   updatesButton: boolean
   /** Hosts with a checklist, when the calendar button is switched on: shows "post this week's crew calls in the call chat". */
   scheduleButton: boolean
+  /** Hosts with a checklist, when the "Post on X" buttons are on and the stream link is set: the prefilled X composer links. */
+  xAmplify: { text: string; post: string; repost: string | null } | null
+  /** Hosts with a checklist, when the kitchen button is on and a kitchen channel is set: shows "post the kitchen link in the call chat". */
+  kitchenButton: boolean
 }
 
 export interface MemberLive {
@@ -268,6 +273,8 @@ export async function memberLiveView(
         closingSong: access.host && hostChecklistFor(s.crewId, settings) ? settings.get('calls.closingSongCrew').trim() || null : null,
         updatesButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env),
         scheduleButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env) && resolveToggle('calls.updatesScheduleChatEnabled', settings, process.env),
+        xAmplify: access.host && !!hostChecklistFor(s.crewId, settings) && resolveToggle('calls.xIntentButtonsEnabled', settings, process.env) ? xAmplifyFor(s, settings) : null,
+        kitchenButton: access.host && !!hostChecklistFor(s.crewId, settings) && !!s.channelId && resolveToggle('calls.kitchenButtonEnabled', settings, process.env) && !!settings.get('calls.kitchenChannelId'),
       }
     }),
   )

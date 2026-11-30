@@ -1686,6 +1686,8 @@ model CallLiveAnnounce {
   discordMessageId String?
   streamLink       String?
   randomCityKey    String? // the random Telegram group picked for this call (kept so a retry never re-picks)
+  extraCityKeys    String[]  @default([]) // the daytime city groups picked for this call (calls.liveAwakeCitiesEnabled)
+  hostsChatQueuedAt DateTime? // the hosts-chat reminder was queued (calls.liveHostsChatWaitEnabled)
   source           String    @db.VarChar(12) // command | auto
   startedAt        DateTime
   reminderDueAt    DateTime

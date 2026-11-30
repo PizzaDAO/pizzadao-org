@@ -76,6 +76,11 @@ export const TOGGLES = {
   'calls.updatesCrewCallsPending': { env: 'CALL_UPDATES_CREW_CALLS_PENDING', legacy: ON_WORDS },
   // Off unless turned on: the host checklist's calendar button (Metalhead posts this week's crew calls in the call chat).
   'calls.updatesScheduleChatEnabled': { env: 'CALL_UPDATES_SCHEDULE_CHAT_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: the call-automation switches (plans/sausage-31207.md).
+  'calls.xIntentButtonsEnabled': { env: 'CALL_X_INTENT_BUTTONS_ENABLED', legacy: ON_WORDS },
+  'calls.kitchenButtonEnabled': { env: 'CALL_KITCHEN_BUTTON_ENABLED', legacy: ON_WORDS },
+  'calls.liveHostsChatWaitEnabled': { env: 'CALL_LIVE_HOSTS_CHAT_WAIT_ENABLED', legacy: ON_WORDS },
+  'calls.liveAwakeCitiesEnabled': { env: 'CALL_LIVE_AWAKE_CITIES_ENABLED', legacy: ON_WORDS },
   // Off unless turned on: render the spoken updates before the call so the button plays at once.
   'calls.updatesPrepEnabled': { env: 'CALL_UPDATES_PREP_ENABLED', legacy: ON_WORDS },
   'calls.updatesControlAnyMember': { env: 'CALL_UPDATES_CONTROL_ANY_MEMBER', legacy: ON_WORDS },
