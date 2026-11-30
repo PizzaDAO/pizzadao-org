@@ -15,6 +15,7 @@ type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-expl
 let polls: Row[]
 let votes: Array<{ pollId: string; voterId: string; optionIndex: number }>
 let session: Row | null
+let otherSession: Row | null
 let seq = 0
 
 const matches = (row: Row, where: Row) =>
@@ -37,6 +38,7 @@ function wireDb() {
   }) as never)
   vi.mocked(prisma.callLivePollVote.findMany).mockImplementation((async (a: Row) => votes.filter((v) => v.pollId === a.where.pollId)) as never)
   vi.mocked(prisma.callLiveSession.findUnique).mockImplementation((async () => session) as never)
+  vi.mocked(prisma.callLiveSession.findFirst).mockImplementation((async () => otherSession) as never)
   vi.mocked(prisma.$transaction).mockImplementation((async (cb: (tx: unknown) => unknown) => cb(prisma)) as never)
   vi.mocked(prisma.$executeRaw).mockResolvedValue(0 as never)
 }
@@ -86,6 +88,7 @@ beforeEach(() => {
   votes = []
   seq = 0
   session = { channelId: 'chan1', endedAt: null, presence: [] }
+  otherSession = null
   wireDb()
 })
 
@@ -344,6 +347,14 @@ describe('closing and votes', () => {
     expect(polls[0]).toMatchObject({ status: 'closed', outcome: 'unknown', winnerIndex: null })
     expect(decideOutcome([1, 0], r.songIds, r.songIds[0], true).outcome).toBe('unknown')
   })
+  it('a restart whose counter already passed the old round cancels it instead of recording unknown', async () => {
+    const { f, r } = await opened()
+    f.clock.t += 600_000
+    f.setBand(band({ trackSeq: 5, trackId: 'five.mp3', elapsedMs: 5_000, played: 5, playedIds: ['two.mp3', 'three.mp3', 'four.mp3', 'five.mp3'] }))
+    await songVoteTick('s1', f.deps)
+    expect(polls[0]).toMatchObject({ status: 'closed', outcome: 'cancelled', winnerIndex: null })
+    expect(r.id).toBe(polls[0].id)
+  })
   it('a restarted band (track counter back at 1) cancels the old round and opens a fresh one', async () => {
     const f = fake()
     f.setBand(band({ trackSeq: 4, trackId: 'one.mp3', playedIds: ['one.mp3'] }))
@@ -426,32 +437,50 @@ describe('the end of the call stops the music', () => {
     const f = fake()
     await songVoteTick('s1', f.deps)
     session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 1_000), presence: [] }
-    expect((await songVoteTick('s1', f.deps)).status).toBe('stopped')
+    expect((await songVoteTick('s1', f.deps, { stopOnEnd: true })).status).toBe('stopped')
     expect(f.stop).toHaveBeenCalledWith({ channelId: 'chan1' })
     expect(polls[0]).toMatchObject({ status: 'closed', outcome: 'cancelled' })
   })
   it('does nothing to the radio when the vote is off, nothing plays, or it plays elsewhere', async () => {
     session = { channelId: 'chan1', endedAt: new Date(999_000), presence: [] }
     const off = fake({})
-    await songVoteTick('s1', off.deps)
+    await songVoteTick('s1', off.deps, { stopOnEnd: true })
     expect(off.stop).not.toHaveBeenCalled()
     const none = fake()
     none.setBand(null)
-    await songVoteTick('s1', none.deps)
+    await songVoteTick('s1', none.deps, { stopOnEnd: true })
     const other = fake()
     other.setBand(band(), { channelId: 'other' })
-    await songVoteTick('s1', other.deps)
+    await songVoteTick('s1', other.deps, { stopOnEnd: true })
     expect(none.stop).not.toHaveBeenCalled()
     expect(other.stop).not.toHaveBeenCalled()
   })
   it('a long-ended session (a late heartbeat) never stops a later band; a failed stop is reported, not thrown', async () => {
     const f = fake()
     session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 11 * 60_000), presence: [] }
-    await songVoteTick('s1', f.deps)
+    await songVoteTick('s1', f.deps, { stopOnEnd: true })
     expect(f.stop).not.toHaveBeenCalled()
     session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 1_000), presence: [] }
     f.stop.mockResolvedValue(false)
-    expect((await songVoteTick('s1', f.deps)).status).toBe('stop-failed')
+    expect((await songVoteTick('s1', f.deps, { stopOnEnd: true })).status).toBe('stop-failed')
+  })
+  it('a re-tick (no stopOnEnd) never stops the band, even for an ended session', async () => {
+    const f = fake()
+    session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 1_000), presence: [] }
+    await songVoteTick('s1', f.deps)
+    expect(f.stop).not.toHaveBeenCalled()
+  })
+  it('back-to-back calls in one channel: another open call, or one that started after this ended, keeps the band', async () => {
+    const f = fake()
+    session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 1_000), presence: [] }
+    otherSession = { sessionId: 's2' }
+    expect((await songVoteTick('s1', f.deps, { stopOnEnd: true })).status).toBe('channel-in-use')
+    expect(f.stop).not.toHaveBeenCalled()
+    const q = vi.mocked(prisma.callLiveSession.findFirst).mock.calls[0][0] as Row
+    expect(q.where).toMatchObject({ channelId: 'chan1', NOT: { sessionId: 's1' } })
+    expect(q.where.OR).toEqual([{ endedAt: null }, { startedAt: { gt: session.endedAt } }])
+    otherSession = null
+    expect((await songVoteTick('s1', f.deps, { stopOnEnd: true })).status).toBe('stopped')
   })
 })
 
@@ -489,5 +518,28 @@ describe('pushLeader locking', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1)
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(1)
     expect(vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0]).toBeLessThan(f.queue.mock.invocationCallOrder[f.queue.mock.invocationCallOrder.length - 1])
+  })
+  it('the network call happens outside the transaction, and the save is a compare-and-set', async () => {
+    const f = fake()
+    await songVoteTick('s1', f.deps)
+    const r = polls[0]
+    vote(r.id, 'u1', r.tieBreakIndex === 0 ? 1 : 0)
+    let inTx = false
+    let queuedInTx = false
+    vi.mocked(prisma.$transaction).mockImplementation((async (cb: (tx: unknown) => unknown) => {
+      inTx = true
+      try {
+        return await cb(prisma)
+      } finally {
+        inTx = false
+      }
+    }) as never)
+    f.queue.mockImplementation(async () => {
+      queuedInTx = inTx
+      return 'ok'
+    })
+    await pushLeader(r.id, f.deps)
+    expect(queuedInTx).toBe(false)
+    expect(prisma.callLivePoll.updateMany).toHaveBeenLastCalledWith({ where: { id: r.id, status: 'open', pushedIndex: r.tieBreakIndex }, data: { pushedIndex: r.tieBreakIndex === 0 ? 1 : 0 } })
   })
 })

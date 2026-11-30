@@ -2,7 +2,7 @@
  * The heartbeat hook for the song vote: one tick, and when the track is about to end, one more tick just
  * after the end so the next round opens within seconds. Never throws; at most one waiting re-tick per call.
  */
-import { defaultDeps, songVoteTick, type SongVoteDeps } from './song-vote'
+import { defaultDeps, songVoteEndTick, songVoteTick, type SongVoteDeps } from './song-vote'
 
 const waiting = new Set<string>()
 
@@ -32,5 +32,14 @@ export async function songVoteTickWithRetick(
     }
   } catch (err) {
     console.warn('[song-vote] heartbeat tick failed:', err instanceof Error ? err.message : err)
+  }
+}
+
+/** The end-of-call heartbeat: one tick that may stop the music, no re-tick. Never throws. */
+export async function songVoteEndTickSafe(sessionId: string, deps: SongVoteDeps = defaultDeps()): Promise<void> {
+  try {
+    await songVoteEndTick(sessionId, deps)
+  } catch (err) {
+    console.warn('[song-vote] end tick failed:', err instanceof Error ? err.message : err)
   }
 }

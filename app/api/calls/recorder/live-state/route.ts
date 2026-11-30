@@ -1,6 +1,6 @@
 import { after, NextResponse } from 'next/server'
 import { liveTickForSession } from '@/app/lib/calls/live-announce-command'
-import { songVoteTickWithRetick } from '@/app/lib/calls/song-vote-tick'
+import { songVoteEndTickSafe, songVoteTickWithRetick } from '@/app/lib/calls/song-vote-tick'
 import { isRecorderAuthorized } from '@/app/lib/calls/recorder-auth'
 import { handleLiveState, liveStateSchema } from '@/app/lib/calls/live-state'
 import { welcomeForSessionId } from '@/app/lib/calls/welcome'
@@ -34,8 +34,9 @@ export const POST = withErrorHandling(async (request: Request) => {
   // The "we're live" announcement and its reminder ride on the heartbeat (each is off unless switched on).
   if (out === 'ok') after(() => liveTickForSession(parsed.data.sessionId))
   // The house band song vote (calls.songVoteEnabled, off by default) rides on it too; it never throws.
-  // At the end of the call it also stops the opening music (only with the vote on).
-  if (out === 'ok' || out === 'ended') after(() => songVoteTickWithRetick(parsed.data.sessionId))
+  // The heartbeat that reports the end also stops the opening music (only with the vote on); a re-tick never does.
+  if (out === 'ok') after(() => songVoteTickWithRetick(parsed.data.sessionId))
+  else if (out === 'ended') after(() => songVoteEndTickSafe(parsed.data.sessionId))
   // The call welcome rides on the heartbeat answer: the recorder posts it in the voice channel chat (once per call, once the stream is live).
   const welcome = out === 'ok' ? await welcomeForSessionId(parsed.data.sessionId, { failed: parsed.data.welcomeFailed === true }) : null
   return NextResponse.json(welcome ? { welcome } : {}, { headers: { 'Cache-Control': 'no-store' } })

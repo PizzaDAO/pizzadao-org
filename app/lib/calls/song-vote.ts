@@ -182,8 +182,8 @@ const titlesOf = (r: RoundRow): [string, string] => {
 /** Queue the current leader on pizza-radio (skipped when it is already the one queued). Never throws. */
 export async function pushLeader(pollId: string, deps: SongVoteDeps = defaultDeps()): Promise<'ok' | 'same' | 'stale' | 'not-playing' | 'failed' | 'closed'> {
   try {
-    // Read, queue and write under one lock per round, so two votes cannot cross their pushes.
-    return await prisma.$transaction(
+    // A short lock around the read only: the network call must never hold the lock or a transaction.
+    const plan = await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`song-push:${pollId}`}))`
         const r = await tx.callLivePoll.findFirst({
@@ -196,12 +196,15 @@ export async function pushLeader(pollId: string, deps: SongVoteDeps = defaultDep
         if (r.pushedIndex === leader) return 'same' as const
         const session = await tx.callLiveSession.findUnique({ where: { sessionId: r.sessionId }, select: { channelId: true } })
         if (!session?.channelId || !ids[leader]) return 'failed' as const
-        const res = await deps.radio.queueNext({ channelId: session.channelId, id: ids[leader], trackSeq: r.trackSeq })
-        if (res === 'ok') await tx.callLivePoll.update({ where: { id: pollId }, data: { pushedIndex: leader } })
-        return res
+        return { leader, id: ids[leader], channelId: session.channelId, trackSeq: r.trackSeq, was: r.pushedIndex }
       },
-      { timeout: 20_000 },
+      { timeout: 10_000 },
     )
+    if (typeof plan === 'string') return plan
+    const res = await deps.radio.queueNext({ channelId: plan.channelId, id: plan.id, trackSeq: plan.trackSeq })
+    // Compare-and-set: only if nobody saved a different push meanwhile. A crossed pair is repaired by the tick (queuedNext).
+    if (res === 'ok') await prisma.callLivePoll.updateMany({ where: { id: pollId, status: 'open', pushedIndex: plan.was }, data: { pushedIndex: plan.leader } })
+    return res
   } catch (err) {
     console.warn('[song-vote] push failed:', err instanceof Error ? err.message : err)
     return 'failed'
@@ -260,11 +263,11 @@ async function closeRound(r: RoundRow, played: string | null, deps: SongVoteDeps
 }
 
 /** Runs one pass for a live call. Never throws; does nothing at all when the vote is off. */
-export async function songVoteTick(sessionId: string, deps: SongVoteDeps = defaultDeps()): Promise<TickResult> {
+export async function songVoteTick(sessionId: string, deps: SongVoteDeps = defaultDeps(), opts: { stopOnEnd?: boolean } = {}): Promise<TickResult> {
   if (ticking.has(sessionId)) return { status: 'busy' }
   ticking.add(sessionId)
   try {
-    return await tick(sessionId, deps)
+    return await tick(sessionId, deps, opts.stopOnEnd === true)
   } catch (err) {
     console.warn('[song-vote] tick failed:', err instanceof Error ? err.message : err)
     return { status: 'error' }
@@ -276,7 +279,7 @@ export async function songVoteTick(sessionId: string, deps: SongVoteDeps = defau
 /** A session that ended longer ago than this no longer stops the music (a late heartbeat must not stop a later call's band). */
 const END_STOP_WINDOW_MS = 10 * 60_000
 
-async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> {
+async function tick(sessionId: string, deps: SongVoteDeps, stopOnEnd: boolean): Promise<TickResult> {
   const settings = deps.settings ?? (await loadSettings())
   const on = resolveToggle('calls.songVoteEnabled', settings, deps.env) && deps.radio.live
   const session = on
@@ -288,7 +291,13 @@ async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> 
   if (!on || !session || session.endedAt || !session.channelId) {
     for (const r of open) await closeRound(r, null, deps)
     // The recording ended: the opening music must not play to an empty channel. Only with the vote on.
-    if (on && session?.endedAt && session.channelId && deps.now() - session.endedAt.getTime() <= END_STOP_WINDOW_MS) {
+    // Only the heartbeat that reports the end (stopOnEnd), never a re-tick, and never while another call is using the channel.
+    if (stopOnEnd && on && session?.endedAt && session.channelId && deps.now() - session.endedAt.getTime() <= END_STOP_WINDOW_MS) {
+      const other = await prisma.callLiveSession.findFirst({
+        where: { channelId: session.channelId, NOT: { sessionId }, OR: [{ endedAt: null }, { startedAt: { gt: session.endedAt } }] },
+        select: { sessionId: true },
+      })
+      if (other) return { status: 'channel-in-use' }
       const status = await deps.radio.status()
       if (status && status.channelId === session.channelId && status.kind === 'band' && status.band) {
         const stopped = await deps.radio.stop({ channelId: session.channelId })
@@ -315,7 +324,11 @@ async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> 
       // The band restarted (its track counter went back): this round belongs to the old run.
       await closeRound(r, null, deps)
     } else if (band.trackSeq > r.trackSeq) {
-      await closeRound(r, band.trackId, deps, band.trackSeq > r.trackSeq + 1)
+      const gap = band.trackSeq > r.trackSeq + 1
+      // A gap can be skipped tracks or a restarted band that counted past this round. The run's start (from the
+      // lengths of the songs it played) tells them apart: a round opened before that belongs to an older run.
+      if (gap && (await predatesRun(r, band, now, deps))) await closeRound(r, null, deps)
+      else await closeRound(r, band.trackId, deps, gap)
     } else current = current ?? r
   }
 
@@ -338,6 +351,15 @@ async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> 
 
   const opened = await maybeOpen(sessionId, session.channelId, band, settings, deps)
   return { status: opened, ...reTick(band) }
+}
+
+async function predatesRun(r: RoundRow, band: BandSnapshot, now: number, deps: SongVoteDeps): Promise<boolean> {
+  if (!r.openedAt) return false
+  const songs = await deps.radio.songs()
+  const lengths = band.playedIds.filter((id) => id !== band.trackId).map((id) => songs.find((x) => x.id === id)?.durationMs)
+  if (lengths.some((d) => d == null)) return false
+  const runStart = now - band.elapsedMs - (lengths as number[]).reduce((a, b) => a + b, 0)
+  return r.openedAt.getTime() < runStart - 10_000
 }
 
 function reTick(band: BandSnapshot): { reTickInMs?: number } {
@@ -424,4 +446,9 @@ export async function discordSongVote(pollId: string, discordId: string, option:
     console.warn('[song-vote] discord vote failed:', err instanceof Error ? err.message : err)
     return { ok: false, reason: 'error' }
   }
+}
+
+/** The heartbeat that reports the end of the call: close the rounds and stop the opening music. No re-tick. */
+export async function songVoteEndTick(sessionId: string, deps: SongVoteDeps = defaultDeps()): Promise<TickResult> {
+  return songVoteTick(sessionId, deps, { stopOnEnd: true })
 }
