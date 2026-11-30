@@ -39,9 +39,10 @@ import { FEATURES_SETTINGS } from './features-settings'
 import { PROOF_OF_PIZZA_SETTINGS } from './proof-of-pizza-settings'
 import { EVENTS_ATTENDED_SETTINGS } from './events-attended-settings'
 import { NAMETAG_SETTINGS } from './nametag-settings'
+import { HACKATHON_SETTINGS } from './hackathon-settings'
 import { ADMIN_ROLE_IDS, DREAD_PIZZA_ROBERTS_ROLE_ID, MISSION_REVIEWER_ROLE_IDS } from '@/app/ui/constants'
 
-export type SettingArea = 'missions' | 'calls' | 'disavow' | 'passport' | 'guide' | 'followups' | 'discord' | 'features' | 'payments' | 'proposals' | 'economy' | 'mafia' | 'telegram' | 'sheets' | 'map' | 'reminders' | 'crews' | 'members' | 'marketing' | 'newsletter' | 'buddy' | 'manuals' | 'trivia' | 'memes'
+export type SettingArea = 'missions' | 'calls' | 'disavow' | 'passport' | 'guide' | 'followups' | 'discord' | 'features' | 'payments' | 'proposals' | 'economy' | 'mafia' | 'telegram' | 'sheets' | 'map' | 'reminders' | 'crews' | 'members' | 'marketing' | 'newsletter' | 'buddy' | 'manuals' | 'trivia' | 'memes' | 'hackathons'
 
 /** Admin-only English group names (kept out of messages/*.json: the disavow feature must not leak into them). */
 export const AREA_LABELS: Record<SettingArea, string> = {
@@ -69,6 +70,7 @@ export const AREA_LABELS: Record<SettingArea, string> = {
   manuals: 'Manuals',
   trivia: 'Discord trivia',
   memes: 'Meme folder',
+  hackathons: 'Hackathon tracker',
 }
 
 /** What a reader gets when the stored value cannot be used (DB down, row fails its schema). */
@@ -93,7 +95,8 @@ export type SettingInput =
   | { type: 'table'; columns: ReadonlyArray<TableColumn>; maxRows: number; fixedRows?: boolean }
   /** Edited elsewhere (the page only shows whether it is set and links there). */
   | { type: 'managed'; href: string }
-  | { type: 'channel'; kind: 'text' | 'voice' }
+  /** `forum`: a text channel or a forum channel (for the few settings that post one thread per item). */
+  | { type: 'channel'; kind: 'text' | 'voice' | 'forum' }
   | { type: 'role' }
   /** `allowed`: a stricter-only list may only hold ids from this code list (an empty value means the whole list). */
   | { type: 'roleList'; allowed?: readonly string[] }
@@ -2970,6 +2973,7 @@ export const SETTINGS = {
   ...PROOF_OF_PIZZA_SETTINGS,
   ...EVENTS_ATTENDED_SETTINGS,
   ...NAMETAG_SETTINGS,
+  ...HACKATHON_SETTINGS,
   // The Work Payment responses sheet. Empty = form ingest does nothing. Never committed to the repo, and
   // never sent anywhere except this admin settings page (private: true) and the ingest job.
   'payments.formSheetId': {

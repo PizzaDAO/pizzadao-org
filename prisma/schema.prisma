@@ -3768,3 +3768,168 @@ model CrewCallStart {
 
   @@index([crewId, createdAt])
 }
+
+// ===== HACKATHON TRACKER (pepperoni-60431, plans/pepperoni-60431.md) =====
+
+enum HackathonStatus {
+  CANDIDATE
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+enum HackathonKind {
+  HACKATHON
+  GRANT
+  BOUNTY
+  OTHER
+}
+
+enum HackathonSource {
+  DISCORD
+  CALL
+  TELEGRAM
+  RSS
+  ETHGLOBAL
+  DEVFOLIO
+  MANUAL
+  MEMBER
+}
+
+enum HackathonTeamStatus {
+  FORMING
+  ACTIVE
+  SUBMITTED
+  WITHDRAWN
+}
+
+/// One hackathon (or a captured grant). Candidates are rows in CANDIDATE; nothing public reads them.
+model Hackathon {
+  id                 String              @id @default(cuid())
+  slug               String?             @unique @db.VarChar(80)
+  status             HackathonStatus     @default(CANDIDATE)
+  kind               HackathonKind       @default(HACKATHON)
+  title              String              @db.VarChar(160)
+  organizer          String?             @db.VarChar(120)
+  url                String              @db.VarChar(500)
+  /// Normalized host + path: the dedupe key (app/lib/hackathons/url-key.ts).
+  urlKey             String              @unique @db.VarChar(300)
+  summary            String?             @db.VarChar(1000)
+  online             Boolean?
+  location           String?             @db.VarChar(120)
+  startsAt           DateTime?
+  endsAt             DateTime?
+  registrationEndsAt DateTime?
+  submissionEndsAt   DateTime?
+  prizeText          String?             @db.VarChar(200)
+  tags               String[]            @default([])
+  aiConfidence       String?             @db.VarChar(8)
+  /// Roles to ping when the post goes out; chosen at approval, filtered through the allowlist setting.
+  pingRoleIds        String[]            @default([])
+  decidedBy          String?
+  decidedAt          DateTime?
+  rejectReason       String?             @db.VarChar(200)
+  mergedIntoId       String?
+  // Discord announcement (one per hackathon)
+  postChannelId      String?
+  postMessageId      String?
+  postThreadId       String?
+  postClaimedAt      DateTime?
+  postedAt           DateTime?
+  postHash           String?             @db.VarChar(64)
+  postError          String?             @db.VarChar(300)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  sightings          HackathonSighting[]
+  teams              HackathonTeam[]
+
+  @@index([status, submissionEndsAt])
+}
+
+/// Where we saw a hackathon: evidence for the reviewer and idempotency for every source.
+model HackathonSighting {
+  id          String          @id @default(cuid())
+  hackathonId String?
+  source      HackathonSource
+  /// discord:<channel>:<message> | call:<recordingId> | tg:<channel>/<n> | rss:<guid> | ethglobal:<slug> | devfolio:<uuid> | manual:<cuid>
+  sourceRef   String          @db.VarChar(200)
+  sourceUrl   String?         @db.VarChar(500)
+  /// Trimmed; never whole messages.
+  excerpt     String?         @db.VarChar(400)
+  byDiscordId String?
+  extracted   Json?
+  seenAt      DateTime        @default(now())
+  hackathon   Hackathon?      @relation(fields: [hackathonId], references: [id], onDelete: SetNull)
+
+  @@unique([source, sourceRef])
+  @@index([hackathonId])
+}
+
+/// Append-only audit of what happened to a hackathon.
+model HackathonEvent {
+  id          Int      @id @default(autoincrement())
+  hackathonId String?
+  teamId      String?
+  /// Discord id, or system:<what>
+  actor       String
+  /// candidate | approved | rejected | merged | edited | posted | post_dry_run | post_failed | submission_confirmed
+  kind        String
+  /// web | discord | cron | admin
+  via         String
+  data        Json?
+  at          DateTime @default(now())
+
+  @@index([hackathonId, at])
+  @@index([teamId, at])
+}
+
+/// Cursor and last result per source.
+model HackathonSourceState {
+  /// discord:<channelId> | tg:<channel> | rss:<host> | ethglobal | devfolio | call:<recordingId>
+  key       String    @id
+  cursor    String?
+  lastRunAt DateTime?
+  lastError String?   @db.VarChar(300)
+  stats     Json?
+}
+
+/// A group of members that built one project for a hackathon. In this phase an admin records and
+/// confirms submissions; self-serve team forming comes later. A confirmed submission is what the
+/// "Hack with PizzaDAO" mission checks.
+model HackathonTeam {
+  id               String                @id @default(cuid())
+  hackathonId      String
+  name             String                @db.VarChar(60)
+  captainDiscordId String
+  status           HackathonTeamStatus   @default(FORMING)
+  projectName      String?               @db.VarChar(120)
+  repoUrl          String?               @db.VarChar(500)
+  demoUrl          String?               @db.VarChar(500)
+  submissionUrl    String?               @db.VarChar(500)
+  submittedAt      DateTime?
+  confirmedBy      String?
+  confirmedAt      DateTime?
+  result           String?               @db.VarChar(200)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  hackathon        Hackathon             @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+  members          HackathonTeamMember[]
+
+  @@index([hackathonId, status])
+}
+
+model HackathonTeamMember {
+  teamId      String
+  discordId   String
+  /// Denormalized for the "one active team per hackathon" rule (partial unique index in the migration).
+  hackathonId String
+  role        String?       @db.VarChar(40)
+  /// REQUESTED | ACTIVE | LEFT | REMOVED
+  status      String        @default("ACTIVE")
+  joinedAt    DateTime      @default(now())
+  leftAt      DateTime?
+  team        HackathonTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, discordId])
+  @@index([discordId])
+}

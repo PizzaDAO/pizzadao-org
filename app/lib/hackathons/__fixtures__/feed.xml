@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Synthetic Signal</title>
+    <item>
+      <title>Grants digest, week 48</title>
+      <link>https://signal.example.test/p/digest-48</link>
+      <guid isPermaLink="false">digest-48</guid>
+      <pubDate>Mon, 30 Nov 2026 09:00:00 GMT</pubDate>
+      <content:encoded><![CDATA[<p>Another quiet week for treasuries.</p><ul><li>Example Foundation opens a $1M ecosystem grants round for builders.</li><li>Sample Chain hackathon: $150K in prizes, register at <a href="https://sample-chain-hack.devpost.com/">Devpost</a> by Dec 20.</li></ul>]]></content:encoded>
+    </item>
+    <item>
+      <title>Grants digest, week 47</title>
+      <link>https://signal.example.test/p/digest-47</link>
+      <guid isPermaLink="false">digest-47</guid>
+      <pubDate>Mon, 23 Nov 2026 09:00:00 GMT</pubDate>
+      <description><![CDATA[<p>Older items with no events at all in this issue.</p>]]></description>
+    </item>
+  </channel>
+</rss>
