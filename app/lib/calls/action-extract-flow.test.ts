@@ -135,10 +135,32 @@ describe('the separate v2 step (extractActionItemsForRecording)', () => {
     db.callLiveItem.findMany.mockResolvedValue([])
     answer()
     expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('written')
-    const w = written()[0]
+    const w = db.callRecording.update.mock.calls[0][0]
     expect(Object.keys(w.data)).toEqual(['actionItems'])
-    expect(w.where).toEqual({ id: 'rec1', summaryEditedAt: null, summaryGeneratedAt: new Date(1000), status: { notIn: ['REJECTED', 'PUBLISHED'] } })
     expect(w.data.actionItems[0]).toMatchObject({ text: 'Test the signup form', owner: 'Bob', details: ['check the email field'], key: expect.any(String) })
+  })
+
+  it('a done toggle and evidence link made while the model ran are carried over, not undone', async () => {
+    m(loadSettings).mockResolvedValue(settingsWith(V2))
+    const fresh = { ...stored, actionItems: [{ text: 'Test the signup form', owner: null, key: 'aaaaaaaa', done: true, evidence: [{ url: 'https://github.com/o/r/pull/5' }] }] }
+    db.callRecording.findUnique.mockResolvedValueOnce(stored).mockResolvedValueOnce(fresh)
+    db.callLiveItem.findMany.mockResolvedValue([])
+    answer()
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('written')
+    const out = db.callRecording.update.mock.calls[0][0].data.actionItems
+    expect(out[0]).toMatchObject({ text: 'Test the signup form', done: true, evidence: [{ url: 'https://github.com/o/r/pull/5' }], key: 'aaaaaaaa' })
+  })
+
+  it('a reviewer edit or a publish that landed while the model ran stops the write', async () => {
+    m(loadSettings).mockResolvedValue(settingsWith(V2))
+    db.callLiveItem.findMany.mockResolvedValue([])
+    answer()
+    for (const over of [{ summaryEditedAt: new Date() }, { status: 'PUBLISHED' }, { summaryGeneratedAt: new Date(2000) }]) {
+      db.callRecording.update.mockClear()
+      db.callRecording.findUnique.mockResolvedValueOnce(stored).mockResolvedValueOnce({ ...stored, ...over })
+      expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('skipped')
+      expect(db.callRecording.update).not.toHaveBeenCalled()
+    }
   })
 
   it.each([
@@ -151,16 +173,7 @@ describe('the separate v2 step (extractActionItemsForRecording)', () => {
     db.callRecording.findUnique.mockResolvedValue({ ...stored, ...over })
     expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('skipped')
     expect(generateText).not.toHaveBeenCalled()
-    expect(db.callRecording.updateMany).not.toHaveBeenCalled()
-  })
-
-  it('a guarded write that matches nothing (summary regenerated meanwhile) is a skip', async () => {
-    m(loadSettings).mockResolvedValue(settingsWith(V2))
-    db.callRecording.findUnique.mockResolvedValue(stored)
-    db.callRecording.updateMany.mockResolvedValue({ count: 0 })
-    db.callLiveItem.findMany.mockResolvedValue([])
-    answer()
-    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('skipped')
+    expect(db.callRecording.update).not.toHaveBeenCalled()
   })
 
   it('keeps the stored items when the model fails (no write, no throw), and skips with too little time', async () => {
@@ -170,7 +183,7 @@ describe('the separate v2 step (extractActionItemsForRecording)', () => {
     answer({ failV2: true })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('kept')
-    expect(db.callRecording.updateMany).not.toHaveBeenCalled()
+    expect(db.callRecording.update).not.toHaveBeenCalled()
     expect(await extractActionItemsForRecording('rec1', { budgetMs: 10_000 })).toBe('skipped')
   })
 })
@@ -234,6 +247,25 @@ describe('reviewer edits keep the v2 fields', () => {
     expect(db.callRecording.update.mock.calls[0][0].data.actionItems[0].details).toEqual(['one', 'three'])
     await patch({ actionItems: [{ text: 'Launch checklist', owner: 'Ann', key: 'aaaaaaaa', details: [] }] })
     expect(db.callRecording.update.mock.calls[1][0].data.actionItems[0]).not.toHaveProperty('details')
+  })
+
+  it('rewording an item and removing one of its steps in the same save keeps the step removed', async () => {
+    db.callRecording.findUnique.mockResolvedValue({ id: 'rec1', status: 'IN_REVIEW', actionItems: prevItems })
+    // The editor sends the reworded text with no details of its own, plus the reviewer's steps by the key it loaded.
+    expect((await patch({ actionItems: [{ text: 'Launch the checklist', owner: 'Ann' }], steps: { aaaaaaaa: ['one', 'three'] } })).status).toBe(200)
+    const out = db.callRecording.update.mock.calls[0][0].data.actionItems
+    expect(out[0]).toMatchObject({ key: 'aaaaaaaa', text: 'Launch the checklist', details: ['one', 'three'], atMs: 5000 })
+    expect(out[0].details).not.toContain('two')
+    // every step removed in the same save as a reword
+    await patch({ actionItems: [{ text: 'Launch the checklist', owner: 'Ann' }], steps: { aaaaaaaa: [] } })
+    expect(db.callRecording.update.mock.calls[1][0].data.actionItems[0]).not.toHaveProperty('details')
+  })
+
+  it('steps for a key the item does not end up with change nothing, and a bad steps body is a 400', async () => {
+    db.callRecording.findUnique.mockResolvedValue({ id: 'rec1', status: 'IN_REVIEW', actionItems: prevItems })
+    await patch({ actionItems: [{ text: 'Launch checklist', owner: 'Ann' }], steps: { zzzzzzzz: ['x'], notakey: ['y'] } })
+    expect(db.callRecording.update.mock.calls[0][0].data.actionItems[0].details).toEqual(['one', 'two', 'three'])
+    expect((await patch({ steps: [1] })).status).toBe(400)
   })
 
   it('an item with a new key gets nothing inherited, and keepItemExtras leaves other fields alone', () => {

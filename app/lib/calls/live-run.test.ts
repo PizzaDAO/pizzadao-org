@@ -145,6 +145,24 @@ describe('spoken action items (option A)', () => {
     expect(out.messages[0]).not.toContain('Metalhead')
   })
 
+  it('with the rules on, the item keeps the credited person, the span speakers and the speakers of the new part', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production')
+    const a = audio(vi.fn(async (): Promise<DetectedItem[]> => [{ text: 'Order the stickers', owner: null, speaker: 'S1' }]))
+    const req: LiveRequest = {
+      ...base,
+      seq: 1,
+      segments: [
+        { discordId: '111111', displayName: 'Ann', key: `calls/${SID}/live/111111/1000.ogg`, startMs: 1000, endMs: 4000 },
+        { discordId: '222222', displayName: 'Bob', key: `calls/${SID}/live/222222/9000.ogg`, startMs: 9000, endMs: 12000 },
+      ],
+    }
+    await handleLiveRequest(req, deps({ settings: { 'calls.actionItemsRulesEnabled': true } }, a))
+    const data = (items.create.mock.calls.at(-1)![0] as { data: { speakerIds: string[]; source: string } }).data
+    expect(data.speakerIds[0]).toBe('111111')
+    expect(data.speakerIds).toContain('222222')
+    expect(data.source).toBe('speech-by')
+  })
+
   it('the live prompt gets the stricter rules only while the setting is on', () => {
     expect(liveRulesPrompt(['metalhead'])).toMatch(/metalhead is a bot, never an owner/)
     expect(liveRulesPrompt(['metalhead'])).toMatch(/whoever first raised/)

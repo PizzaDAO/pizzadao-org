@@ -306,8 +306,9 @@ async function detectFromSpeech(req: LiveRequest, cfg: LiveConfig, settings: Set
     const own = said ? (fresh.some((l) => l.discordId === said) ? fresh : lines).filter((l) => l.discordId === said) : fresh
     const startMs = Math.min(...own.map((l) => l.startMs))
     const endMs = Math.max(...own.map((l) => l.endMs))
-    // Stricter rules: everyone who spoke in the span stays on the item (credited person first), so hiding any of them removes it.
-    const others = cfg.rules && said ? [...new Set(lines.filter((l) => l.discordId !== said && l.startMs <= endMs + SPAN_SLACK_MS && l.endMs >= startMs - SPAN_SLACK_MS).map((l) => l.discordId))] : []
+    // Stricter rules: everyone who spoke in the span AND everyone who spoke in the new part stays on the item (the credited
+    // person first), so hiding any of them removes it.
+    const others = cfg.rules && said ? [...new Set([...lines.filter((l) => l.startMs <= endMs + SPAN_SLACK_MS && l.endMs >= startMs - SPAN_SLACK_MS), ...fresh].map((l) => l.discordId))].filter((id) => id !== said) : []
     return {
       source: others.length ? CREDITED_SPEECH : ('speech' as const),
       text: it.text,

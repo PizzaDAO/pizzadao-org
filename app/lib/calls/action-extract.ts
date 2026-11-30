@@ -235,20 +235,22 @@ export const PASS_B_PROMPT = [
 
 // ---- model runner -----------------------------------------------------------------------------
 
-export type ModelRunner = <T>(schema: z.ZodType<T>, system: string, prompt: string, timeoutMs: number) => Promise<T>
+/** `notAfter`: no attempt of this call (a fallback included) may run past this time (ms since epoch). */
+export type ModelRunner = <T>(schema: z.ZodType<T>, system: string, prompt: string, timeoutMs: number, notAfter?: number) => Promise<T>
 
 /** The configured model through the gateway, OpenAI direct as the fallback (same rules as the summary). */
 export function defaultRunner(model: string, env: Record<string, string | undefined> = process.env, deadline: number = Date.now() + DEFAULT_EXTRACT_BUDGET_MS): ModelRunner {
-  return async <T,>(schema: z.ZodType<T>, system: string, prompt: string, timeoutMs: number) => {
+  return async <T,>(schema: z.ZodType<T>, system: string, prompt: string, timeoutMs: number, notAfter?: number) => {
+    const limit = Math.min(deadline, notAfter ?? Infinity)
     const run = async (m: LanguageModel | string, ms: number) => {
       const { output } = await generateText({ model: m as LanguageModel, system, output: Output.object({ schema }), prompt, abortSignal: AbortSignal.timeout(Math.max(1_000, ms)) })
       return schema.parse(output)
     }
     try {
-      return await run(model, Math.max(1_000, Math.min(timeoutMs, deadline - Date.now())))
+      return await run(model, Math.max(1_000, Math.min(timeoutMs, limit - Date.now())))
     } catch (err) {
       const apiKey = env.OPENAI_API_KEY?.trim()
-      const left = Math.min(timeoutMs, deadline - Date.now())
+      const left = Math.min(timeoutMs, limit - Date.now())
       // A second try only with real time left; it never eats the reserve of the next pass.
       if (!apiKey || !isFallbackWorthy(err) || left < 15_000) throw err
       return run(createOpenAI({ apiKey })(summaryFallbackModel(env)) as unknown as LanguageModel, left)
@@ -338,7 +340,7 @@ export async function extractActionItems(input: ExtractInput, run: ModelRunner, 
     const share = Math.floor(budget / Math.max(1, rounds - Math.floor(i / PARALLEL)))
     const prompt = `${lang}${block('roster', roster.text)}\n\nTranscript${windows.length > 1 ? ` (part ${i + 1} of ${windows.length}; earlier and later parts are read separately)` : ''}:\n${block('transcript', labelledTranscript(part, roster, input.config.botNames))}`
     try {
-      perWindow[i] = (await run(candidatesSchema, systemWith(PASS_A_PROMPT, input), prompt, Math.max(1_000, Math.min(share, budget)))).candidates
+      perWindow[i] = (await run(candidatesSchema, systemWith(PASS_A_PROMPT, input), prompt, Math.max(1_000, Math.min(share, budget)), passADeadline)).candidates
       done++
     } catch (err) {
       failed ??= err

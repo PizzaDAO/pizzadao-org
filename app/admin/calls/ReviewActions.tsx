@@ -283,6 +283,8 @@ export function ReviewActions({
                 summary,
                 actionItems: attachKeys(parseActionItems(actionItems), initialActionItems, steps),
                 chapters: parseChapters(chapters),
+                // Every loaded item's steps by the key it was loaded with, so a reworded item still gets the reviewer's edits.
+                steps,
             }),
         });
 

@@ -17,7 +17,7 @@ import {
 } from './action-extract'
 import type { TranscriptSegment } from './ingest-schema'
 import fixture from './__fixtures__/action-extract-synthetic.json'
-import { mentionNames, type RecapPeople } from './recap'
+import { buildRecapParts, mentionNames, type RecapPeople } from './recap'
 import { resolveOwner } from '@/app/lib/followups/resolve'
 import { actionRulesPrompt } from './action-rules'
 import { chunkWindows as windowsFor, MAX_WINDOWS, PASS_B_RESERVE_MS } from './action-extract'
@@ -420,5 +420,70 @@ describe('a failed window stops the others', () => {
     const res = await extractActionItems({ segments: longSegs, names, live: [], config: { ...config, echo: false, chunkMinutes: 5 } }, run)
     expect(res.partial).toBe(true)
     expect(res.items.map((i) => i.text)).toEqual(['Fix the footer'])
+  })
+})
+
+describe('"everyone on the call" in a recap', () => {
+  const people: RecapPeople = {
+    speakers: [{ discordId: HOST, displayName: 'Rosa Basil' }, { discordId: TOMAS, displayName: 'Everyone Else' }, { discordId: NINA, displayName: 'On Call' }],
+    members: [],
+  }
+  it('the full recap text has no mention for it and notifies nobody', () => {
+    const parts = buildRecapParts(
+      { id: 'abc123', title: 'Sync', crewLabel: 'Ops', summary: 'Rosa Basil led the call.', actionItems: [{ text: 'Read the rules page', owner: EVERYONE_OWNER, suggestedBy: 'Rosa Basil' }], chapters: [] },
+      'https://example.org',
+      undefined,
+      undefined,
+      people,
+    )
+    const line = parts.text.split('\n').find((l) => l.includes('Read the rules page'))!
+    expect(line).toContain(EVERYONE_OWNER)
+    expect(line).not.toMatch(new RegExp(`<@(${TOMAS}|${NINA})>`))
+    expect([...parts.mentions.keys()].filter((id) => id === TOMAS || id === NINA)).toEqual([])
+  })
+})
+
+describe('pass A fallback respects the pass A deadline', () => {
+  it('no OpenAI retry when the pass A limit leaves under 15 s, even with the overall deadline far away', async () => {
+    vi.resetModules()
+    vi.doMock('ai', () => ({ generateText: vi.fn(), Output: { object: vi.fn((o: unknown) => ({ kind: 'object', ...(o as object) })) } }))
+    const { generateText } = await import('ai')
+    const { defaultRunner, candidatesSchema } = await import('./action-extract')
+    vi.useFakeTimers()
+    try {
+      const start = Date.now()
+      vi.mocked(generateText).mockImplementation(async () => {
+        vi.setSystemTime(start + 5_000)
+        throw Object.assign(new Error('rate limit'), { statusCode: 429 })
+      })
+      const run = defaultRunner('anthropic/x', { OPENAI_API_KEY: 'sk-test' }, start + 120_000)
+      // pass A may not run past start + 16 s: 11 s are left after the failure, so no fallback
+      await expect(run(candidatesSchema, 's', 'p', 16_000, start + 16_000)).rejects.toThrow('rate limit')
+      expect(generateText).toHaveBeenCalledTimes(1)
+      // with room left (limit far away) the same failure does retry
+      vi.mocked(generateText).mockClear()
+      vi.setSystemTime(start)
+      vi.mocked(generateText).mockImplementationOnce(async () => {
+        vi.setSystemTime(start + 5_000)
+        throw Object.assign(new Error('rate limit'), { statusCode: 429 })
+      }).mockResolvedValueOnce({ output: { candidates: [] } } as never)
+      await expect(run(candidatesSchema, 's', 'p', 60_000, start + 100_000)).resolves.toEqual({ candidates: [] })
+      expect(generateText).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+      vi.doUnmock('ai')
+    }
+  })
+
+  it('extractActionItems passes the pass A limit to every pass A call and none to pass B', async () => {
+    const seen: Array<{ pass: string; notAfter?: number }> = []
+    const run: ModelRunner = (async (schema: unknown, _s: string, _p: string, _ms: number, notAfter?: number) => {
+      const isA = 'candidates' in (schema as { shape: object }).shape
+      seen.push({ pass: isA ? 'A' : 'B', notAfter })
+      return isA ? { candidates: [] } : { items: [] }
+    }) as unknown as ModelRunner
+    await extractActionItems({ segments, names, live: [{ text: 'x thing', owner: null, source: 'speech', speakerIds: [HOST] }], config }, run, () => 1_000, 121_000)
+    expect(seen.find((s) => s.pass === 'A')!.notAfter).toBe(121_000 - PASS_B_RESERVE_MS)
+    expect(seen.find((s) => s.pass === 'B')!.notAfter).toBeUndefined()
   })
 })

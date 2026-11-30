@@ -471,11 +471,18 @@ export async function extractActionItemsForRecording(id: string, opts: { budgetM
     if (segments.length === 0) return 'skipped'
     const items = await extractV2Items(rec, segments, Math.min(opts.budgetMs, EXTRACT_STEP_MAX_MS))
     if (!items) return 'kept'
-    const res = await prisma.callRecording.updateMany({
-      where: { id, summaryEditedAt: null, summaryGeneratedAt: rec.summaryGeneratedAt, status: { notIn: ['REJECTED', 'PUBLISHED'] } },
-      data: { actionItems: assignActionKeys(rec.actionItems, carryDone(rec.actionItems, items)) as unknown as Prisma.InputJsonValue },
+    // Written under the per-call action-key lock, from a fresh read: a done toggle or evidence link made while the
+    // model ran is carried over (by item text) instead of being undone, and a reviewer edit, a publish, a reject or a
+    // regenerated summary since the first read all leave the stored items alone.
+    const wrote = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'action-keys:' + id}))`
+      const fresh = await tx.callRecording.findUnique({ where: { id }, select: { status: true, summaryEditedAt: true, summaryGeneratedAt: true, actionItems: true } })
+      if (!fresh || fresh.summaryEditedAt || fresh.status === 'REJECTED' || fresh.status === 'PUBLISHED') return false
+      if ((fresh.summaryGeneratedAt?.getTime() ?? null) !== (rec.summaryGeneratedAt?.getTime() ?? null)) return false
+      await tx.callRecording.update({ where: { id }, data: { actionItems: assignActionKeys(fresh.actionItems, carryDone(fresh.actionItems, items)) as unknown as Prisma.InputJsonValue } })
+      return true
     })
-    if (res.count !== 1) return 'skipped'
+    if (!wrote) return 'skipped'
     queueCallReviewCardSync(id)
     return 'written'
   } catch (err) {
@@ -596,11 +603,26 @@ export function keepItemExtras<T extends { key: string }>(prev: unknown, next: T
   })
 }
 
+/** The reviewer's steps for an item, by its key: they replace whatever was stored or sent with the item (an empty list removes all). */
+export function applySteps<T extends { key: string }>(items: T[], steps: Record<string, string[]> | undefined): T[] {
+  if (!steps) return items
+  return items.map((it) => {
+    const own = steps[it.key]
+    if (!own) return it
+    const out: Record<string, unknown> = { ...it }
+    if (own.length) out.details = own
+    else delete out.details
+    return out as T
+  })
+}
+
 export interface RecordingTextEdit {
   title?: string | null
   summary?: string | null
   actionItems?: Array<{ text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Array<{ url: string; label?: string }>; key?: string; details?: string[]; atMs?: number; kind?: 'task' | 'build'; confidence?: 'high' | 'medium' | 'low' }>
   chapters?: Array<{ startMs: number; title: string }>
+  /** The reviewer's steps by item key; applied by the key the item ends up with, whatever happened to its text. */
+  steps?: Record<string, string[]>
 }
 
 export type EditResult = 'ok' | 'not-found' | 'invalid'
@@ -638,7 +660,7 @@ async function updateRecordingTextIn(db: typeof prisma, id: string, edit: Record
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   // The server decides the keys (a key from the client is kept only when this call already had it), and an item that
   // keeps its key keeps the fields the editor cannot show (steps, time, kind, confidence) unless the edit sets them.
-  const nextItems = edit.actionItems !== undefined ? keepItemExtras(rec.actionItems, assignActionKeys(rec.actionItems, edit.actionItems)) : undefined
+  const nextItems = edit.actionItems !== undefined ? applySteps(keepItemExtras(rec.actionItems, assignActionKeys(rec.actionItems, edit.actionItems)), edit.steps) : undefined
   const textChanged =
     (edit.summary !== undefined && !same(rec.summary, edit.summary)) ||
     (nextItems !== undefined && !same(stripDone(rec.actionItems ?? []), stripDone(nextItems))) ||

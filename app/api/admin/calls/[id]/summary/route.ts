@@ -55,6 +55,17 @@ function parseTextEdit(body: Record<string, unknown>): RecordingTextEdit {
       })
       .filter((x): x is { text: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: Evidence[]; key?: string; details?: string[]; atMs?: number; kind?: 'task' | 'build'; confidence?: 'high' | 'medium' | 'low' } => !!x)
   }
+  // The reviewer's step lists by item key (sent for every loaded item that has steps, also one whose text was reworded in the same save).
+  if (body.steps !== undefined) {
+    if (!body.steps || typeof body.steps !== 'object' || Array.isArray(body.steps)) throw new ValidationError('steps must be an object keyed by action item key')
+    const entries = Object.entries(body.steps as Record<string, unknown>)
+    if (entries.length > MAX_ITEMS) throw new ValidationError(`steps can have up to ${MAX_ITEMS} items`)
+    edit.steps = {}
+    for (const [key, list] of entries) {
+      if (!ACTION_KEY_RE.test(key) || !Array.isArray(list)) continue
+      edit.steps[key] = list.filter((d): d is string => typeof d === 'string').map((d) => d.replace(/\s+/g, ' ').trim().slice(0, MAX_DETAIL_CHARS)).filter(Boolean).slice(0, MAX_DETAILS)
+    }
+  }
   if (body.chapters !== undefined) {
     if (!Array.isArray(body.chapters) || body.chapters.length > MAX_LIST) throw new ValidationError(`chapters must be an array of up to ${MAX_LIST}`)
     edit.chapters = body.chapters
