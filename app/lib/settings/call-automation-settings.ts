@@ -50,7 +50,7 @@ function text(o: { key: string; label: string; help: string; maxLength: number; 
 }
 
 export const KITCHEN_POST_DEFAULT = '🔥 New missions and work are in the kitchen: {kitchen}[[ Check yours at {missions}]]'
-export const HOSTS_CHAT_TEMPLATE_DEFAULT = '🍕 Community Call is live. Please repost and reply: {tweetLink}[[ Join: {eventLink}]]'
+export const HOSTS_CHAT_TEMPLATE_DEFAULT = '🍕 Community Call is live.[[ Please repost and reply: {tweetLink}]][[ Join: {eventLink}]]'
 
 /** True when `tz` is an IANA time zone the runtime knows (same rule as city-timezone.ts, without its database import). */
 export function isValidTimezoneId(tz: unknown): tz is string {

@@ -178,6 +178,8 @@ export interface LiveStore {
   claimReminder(key: string, now: Date): Promise<boolean>
   /** Mark the hosts-chat reminder queued; true only for the one caller that did it. */
   claimHostsChat(key: string, now: Date): Promise<boolean>
+  /** Give the hosts-chat claim back (the reminder could not be queued), so a later tick retries. */
+  releaseHostsChat(key: string): Promise<void>
   dueReminders(now: Date, onlyKey?: string): Promise<AnnounceRow[]>
   setSessionStream(sessionId: string, link: string): Promise<void>
   /** The random groups picked for the most recent calls, newest first (at most `limit`). */
@@ -208,6 +210,9 @@ export const prismaLiveStore: LiveStore = {
   async claimHostsChat(key, now) {
     const r = await prisma.callLiveAnnounce.updateMany({ where: { occurrenceKey: key, hostsChatQueuedAt: null }, data: { hostsChatQueuedAt: now } })
     return r.count === 1
+  },
+  async releaseHostsChat(key) {
+    await prisma.callLiveAnnounce.updateMany({ where: { occurrenceKey: key }, data: { hostsChatQueuedAt: null } })
   },
   dueReminders: (now, onlyKey) =>
     prisma.callLiveAnnounce.findMany({
@@ -287,10 +292,9 @@ function hostsChatKey(settings: Settings, env: Env): string | null {
   return ((settings.get('calls.liveHostsChatCity') as string | undefined) ?? '').trim().toLowerCase() || null
 }
 
-/** A stream link that is a tweet (`/status/<id>`): the only kind the hosts can repost and reply to. */
+/** The stream link to give the hosts chat: a tweet (`/status/<id>`) or an X broadcast (`/i/broadcasts/<id>`). Repost stays /status/ only. */
 export function tweetLinkOf(link: string | null | undefined): string | null {
-  const n = normalizeStreamLink(link)
-  return n && /\/status\/\d+\/?$/.test(n) ? n : null
+  return normalizeStreamLink(link)
 }
 
 export type LiveStatus = 'posted' | 'already' | 'edited' | 'off' | 'preview' | 'no-occurrence' | 'error'
@@ -423,7 +427,7 @@ export async function runLiveAnnounce(
     try {
       const noRepeat = (settings.get('calls.liveRandomCityNoRepeat') as number | undefined) ?? 0
       const recent = await store.recentRandomCities(noRepeat)
-      row.randomCityKey = pickRandomCity(pool, recent, targetCityKeys('live', null, settings), deps.random)
+      row.randomCityKey = pickRandomCity(pool, recent, [...targetCityKeys('live', null, settings), ...(hostsChatKey(settings, env) ? [hostsChatKey(settings, env)!] : [])], deps.random)
     } catch (err) {
       console.error('[live-announce] random city pick failed:', err instanceof Error ? err.message : err)
     }
@@ -568,11 +572,21 @@ export async function runHostsChatReminder(key: string, session: { streamLink: s
     const text = renderTemplate(settings.get('calls.liveHostsChatTemplate') as string, { ...buildVars(row, 'plain', env), tweetLink: tweetLink ?? '' })
     if (!text) return 'done'
     if (!(await store.claimHostsChat(key, now))) return 'done'
-    const q = await (deps.enqueue ?? enqueueMirror)(
-      { kind: 'livehost', sourceId: key, text, extraCityKeys: [hostsKey], expiresAt: new Date(row.startedAt.getTime() + LIVE_POST_TTL_MS) },
-      env,
-    )
-    if (q.queued > 0) await deps.kick?.().catch(() => undefined)
+    let q: EnqueueResult
+    try {
+      q = await (deps.enqueue ?? enqueueMirror)(
+        { kind: 'livehost', sourceId: key, text, extraCityKeys: [hostsKey], expiresAt: new Date(row.startedAt.getTime() + LIVE_POST_TTL_MS) },
+        env,
+      )
+    } catch {
+      q = { queued: 0, reason: 'error' }
+    }
+    if (q.queued === 0) {
+      // Nothing was queued: give the claim back so a later tick retries (the outbox row is unique per city, so a retry cannot double post).
+      await store.releaseHostsChat(key).catch(() => undefined)
+      return 'waiting'
+    }
+    await deps.kick?.().catch(() => undefined)
     return 'queued'
   } catch (err) {
     console.error('[live-announce] hosts chat reminder failed:', err instanceof Error ? err.message : err)

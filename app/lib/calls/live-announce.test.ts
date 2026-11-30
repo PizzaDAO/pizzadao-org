@@ -23,6 +23,7 @@ import {
   type LiveStore,
 } from './live-announce'
 import { runHostsChatReminder, tweetLinkOf } from './live-announce'
+import { HOSTS_CHAT_TEMPLATE_DEFAULT } from '@/app/lib/settings/call-automation-settings'
 import { liveReplyText, resolveLiveContext, resolveSessionEvent } from './live-announce-command'
 import { currentCallEvent } from './progress-command'
 
@@ -66,6 +67,7 @@ function memStore() {
       r.reminderQueuedAt = now
       return true
     },
+    releaseHostsChat: async (k) => void (rows.get(k) && (rows.get(k)!.hostsChatQueuedAt = null)),
     claimHostsChat: async (k, now) => {
       const r = rows.get(k)
       if (!r || r.hostsChatQueuedAt) return false
@@ -573,11 +575,14 @@ describe('hosts chat reminder that waits for the tweet', () => {
     expect(arg).toMatchObject({ kind: 'livehost', extraCityKeys: ['hosts'] })
     expect(arg.text).toContain(TWEET)
   })
-  it('after the wait posts without a link, unless that is switched off; a broadcast link is not a tweet', async () => {
+  it('a broadcast link is posted at once; after the wait it posts without a link, unless that is switched off', async () => {
+    const b = await setup()
+    b.enqueue.mockClear()
+    expect(await runHostsChatReminder(key, { streamLink: 'https://x.com/i/broadcasts/abc' }, { ...b.deps, now: at(2) })).toBe('queued')
+    expect((b.enqueue.mock.calls[0] as unknown as [{ text: string }])[0].text).toContain('broadcasts/abc')
     const h = await setup()
     h.enqueue.mockClear()
-    expect(await runHostsChatReminder(key, { streamLink: 'https://x.com/i/broadcasts/abc' }, { ...h.deps, now: at(16) })).toBe('queued')
-    expect((h.enqueue.mock.calls[0] as unknown as [{ text: string }])[0].text).not.toContain('broadcasts')
+    expect(await runHostsChatReminder(key, { streamLink: null }, { ...h.deps, now: at(16) })).toBe('queued')
     const g = await setup({ 'calls.liveHostsChatWithoutTweet': false })
     g.enqueue.mockClear()
     expect(await runHostsChatReminder(key, { streamLink: null }, { ...g.deps, now: at(16) })).toBe('waiting')
@@ -599,9 +604,32 @@ describe('hosts chat reminder that waits for the tweet', () => {
     const prev = await setup({}, { ...PROD, VERCEL_ENV: 'preview' })
     expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...prev.deps, now: at(6) })).toBe('off')
   })
-  it('tweetLinkOf only accepts status links', () => {
+  it('releases the claim when the enqueue throws or queues nothing, so a later tick retries', async () => {
+    const h = await setup()
+    h.enqueue.mockClear()
+    h.enqueue.mockRejectedValueOnce(new Error('db'))
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(6) })).toBe('waiting')
+    expect(h.rows.get(key)!.hostsChatQueuedAt).toBeNull()
+    h.enqueue.mockResolvedValueOnce({ queued: 0 })
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(7) })).toBe('waiting')
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(8) })).toBe('queued')
+    expect(h.rows.get(key)!.hostsChatQueuedAt).not.toBeNull()
+  })
+  it('the old random picker never picks the hosts chat while the wait is on', async () => {
+    const h = harness({ 'telegram.cityPostsEnabled': true, 'calls.liveHostsChatWaitEnabled': true, 'calls.liveHostsChatCity': 'hosts', 'calls.liveRandomCityKeys': ['hosts'], 'calls.liveRandomCityNoRepeat': 0 })
+    await runLiveAnnounce({ mode: 'auto', ctx: CTX }, h.deps)
+    expect(h.rows.get('777:2026-11-15')!.randomCityKey).toBeNull()
+  })
+  it('the default template reads cleanly with and without a tweet link and an event link', () => {
+    const t = HOSTS_CHAT_TEMPLATE_DEFAULT
+    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: 'https://e/1' })).toBe('🍕 Community Call is live. Please repost and reply: ' + TWEET + ' Join: https://e/1')
+    expect(renderTemplate(t, { tweetLink: '', eventLink: 'https://e/1' })).toBe('🍕 Community Call is live. Join: https://e/1')
+    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: '' })).toBe('🍕 Community Call is live. Please repost and reply: ' + TWEET)
+    expect(renderTemplate(t, { tweetLink: '', eventLink: '' })).toBe('🍕 Community Call is live.')
+  })
+  it('tweetLinkOf accepts status and broadcast links', () => {
     expect(tweetLinkOf(TWEET)).toBe(TWEET)
-    expect(tweetLinkOf('https://x.com/i/broadcasts/abc')).toBeNull()
+    expect(tweetLinkOf('https://x.com/i/broadcasts/abc')).toBe('https://x.com/i/broadcasts/abc')
     expect(tweetLinkOf('https://evil.com/a/status/1')).toBeNull()
     expect(tweetLinkOf(null)).toBeNull()
   })
