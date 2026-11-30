@@ -1,8 +1,9 @@
 /** What every source run shares: the clock, the switches, the fetch, and the "text in, candidate out" step. */
 import type { HackathonSource, Prisma } from '@prisma/client'
 import { prisma } from '@/app/lib/db'
+import { MIN_CALL_MS } from '@/app/lib/ai/structured'
 import { extractHackathon } from '../extract'
-import { recordCandidate } from '../ingest'
+import { errorCount, recordCandidate } from '../ingest'
 import type { Fetch } from '../http'
 import type { CandidateFields, SightingInput, SourceResult } from '../types'
 
@@ -23,7 +24,9 @@ export interface SourceCtx {
 export const timeLeft = (ctx: SourceCtx) => ctx.deadline - Date.now()
 
 /** generateStructured refuses a budget under this (see app/lib/ai/structured.ts). */
-export const MIN_MODEL_MS = 20_000
+export const MIN_MODEL_MS = MIN_CALL_MS + 1_000
+/** After this many model failures on the same post it is given up on (recorded as "no hackathon") so it cannot block its source. */
+export const MAX_MODEL_ERRORS = 3
 /** Kept back from a source's own deadline so a call that runs to its limit still finishes inside it. */
 export const MODEL_MARGIN_MS = 3_000
 export const MAX_MODEL_MS = 45_000
@@ -83,8 +86,11 @@ export async function ingestText(
   }
   if (ctx.dryRun && modelCalls.n >= DRY_RUN_MODEL_CALLS) return false
   // Already seen (a cheap check before paying for a model call).
-  const seen = await prisma.hackathonSighting.findUnique({ where: { source_sourceRef: { source: input.source, sourceRef: input.sourceRef.slice(0, 200) } }, select: { id: true } })
-  if (seen) {
+  const ref = { source: input.source, sourceRef: input.sourceRef.slice(0, 200) }
+  const seen = await prisma.hackathonSighting.findUnique({ where: { source_sourceRef: ref }, select: { id: true, extracted: true } })
+  // A marker that only counts earlier model failures is not "seen": the post is still to be tried.
+  const errorsBefore = errorCount(seen?.extracted)
+  if (seen && errorsBefore === null) {
     result.skipped++
     return true
   }
@@ -94,6 +100,20 @@ export async function ingestText(
     // The model failed: leave the post unmarked and STOP, so the caller keeps its cursor before this post and the
     // next run tries it again (nothing after it is read past it).
     result.skipped++
+    if (ctx.dryRun) return false
+    const errors = (errorsBefore ?? 0) + 1
+    const gaveUp = errors >= MAX_MODEL_ERRORS
+    const extracted = gaveUp ? { noHackathon: true, errors, note: `gave up after ${errors} model errors` } : { errors }
+    await prisma.hackathonSighting.upsert({
+      where: { source_sourceRef: ref },
+      create: { ...ref, sourceUrl: input.sourceUrl ?? null, excerpt: null, extracted },
+      update: { extracted },
+    })
+    if (gaveUp) {
+      // Treated as read: the caller moves on and its cursor passes this post.
+      result.notes = [...(result.notes ?? []), `gave up on ${input.sourceRef} after ${errors} model errors`]
+      return true
+    }
     result.notes = [...(result.notes ?? []), 'stopped: model error']
     return false
   }
@@ -102,10 +122,7 @@ export async function ingestText(
     result.skipped++
     if (!ctx.dryRun) {
       await prisma.hackathonSighting
-        .create({ data: { source: input.source, sourceRef: input.sourceRef.slice(0, 200), sourceUrl: input.sourceUrl ?? null, excerpt: null, extracted: { noHackathon: true } } })
-        .catch((e) => {
-          if ((e as { code?: string })?.code !== 'P2002') throw e
-        })
+        .upsert({ where: { source_sourceRef: ref }, create: { ...ref, sourceUrl: input.sourceUrl ?? null, excerpt: null, extracted: { noHackathon: true } }, update: { extracted: { noHackathon: true } } })
     }
     return true
   }

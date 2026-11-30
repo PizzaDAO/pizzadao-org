@@ -47,6 +47,7 @@ beforeEach(() => {
   p.hackathonSighting.findUnique.mockResolvedValue(null)
   p.hackathon.findUnique.mockResolvedValue(null)
   p.callRecording.findMany.mockResolvedValue([])
+  p.hackathonSighting.upsert.mockResolvedValue({})
 })
 
 describe('request time limits', () => {
@@ -126,6 +127,42 @@ describe('sources with slow, timing-out fetches stay inside their deadline', () 
   })
 })
 
+describe('a post that fails every time cannot block its source forever', () => {
+  const tg = (previous: unknown) => {
+    // The sighting lookup for post 102 (the model-worthy one) reports the failures so far.
+    p.hackathonSighting.findUnique.mockImplementation(async ({ where }: { where: { source_sourceRef: { sourceRef: string } } }) => (where.source_sourceRef.sourceRef === 'tg:examplewire/102' && previous ? { id: 's', extracted: previous } : null))
+    const f = vi.fn(async (u: string) => new Response(u.endsWith('robots.txt') ? '' : fixture('telegram-preview.html'), { status: u.endsWith('robots.txt') ? 404 : 200 })) as unknown as typeof fetch
+    return runTelegramChannel(base({ fetchImpl: f, extract: vi.fn(async () => 'error' as const) as never, deadline: Date.now() + 60_000 }), 'examplewire', [])
+  }
+
+  it('failures 1 and 2 are counted and the cursor stays before the post', async () => {
+    await tg(null)
+    expect(p.hackathonSighting.upsert.mock.calls[0][0].create.extracted).toEqual({ errors: 1 })
+    expect(p.hackathonSourceState.upsert.mock.calls.at(-1)![0].update.cursor).toBe('101')
+    vi.clearAllMocks()
+    await tg({ errors: 1 })
+    expect(p.hackathonSighting.upsert.mock.calls[0][0].update.extracted).toEqual({ errors: 2 })
+    expect(p.hackathonSourceState.upsert.mock.calls.at(-1)![0].update.cursor).toBe('101')
+  })
+
+  it('the 3rd failure records a "no hackathon" marker with a note and the cursor moves past the post', async () => {
+    const r = await tg({ errors: 2 })
+    const up = p.hackathonSighting.upsert.mock.calls[0][0]
+    expect(up.update.extracted).toMatchObject({ noHackathon: true, errors: 3, note: expect.stringMatching(/gave up after 3 model errors/) })
+    expect(r.notes?.some((n) => /gave up on tg:examplewire\/102/.test(n))).toBe(true)
+    // It carried on past post 102 (and tried 103, which fails once and stops there): the cursor passed 102.
+    expect(Number(p.hackathonSourceState.upsert.mock.calls.at(-1)![0].update.cursor)).toBeGreaterThanOrEqual(102)
+  })
+
+  it('a given-up post is treated as seen from then on, and a counting marker is not', async () => {
+    const { errorCount } = await import('../ingest')
+    expect(errorCount({ errors: 2 })).toBe(2)
+    expect(errorCount({ errors: 3, noHackathon: true })).toBeNull()
+    expect(errorCount({ kind: 'HACKATHON' })).toBeNull()
+    expect(errorCount(null)).toBeNull()
+  })
+})
+
 describe('a model error stops the source and keeps its cursor before the errored post', () => {
   const erroring = () => vi.fn(async () => 'error' as const)
 
@@ -142,7 +179,7 @@ describe('a model error stops the source and keeps its cursor before the errored
     expect(extract).toHaveBeenCalledTimes(1) // it stopped at the first error: nothing after it was tried
     const saved = p.hackathonSourceState.upsert.mock.calls.at(-1)![0].update.cursor
     expect(BigInt(saved)).toBeLessThan(BigInt('1580000000000000002'))
-    expect(p.hackathonSighting.create).not.toHaveBeenCalled() // an error is never remembered as "not a hackathon"
+    expect(p.hackathonSighting.upsert.mock.calls[0][0].create.extracted).toEqual({ errors: 1 }) // counted, never "not a hackathon"
   })
 
   it('Telegram', async () => {

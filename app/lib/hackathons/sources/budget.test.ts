@@ -18,6 +18,7 @@ import { runHackathonSources, SOURCE_NAMES } from './run'
 import { MAX_MODEL_MS, MIN_MODEL_MS, modelBudget, ingestText, type SourceCtx } from './shared'
 import { runTelegramChannel } from './telegram-preview'
 import { emptyResult } from '../types'
+import { MIN_CALL_MS } from '@/app/lib/ai/structured'
 
 const dir = join(process.cwd(), 'app/lib/hackathons/__fixtures__')
 const fixture = (n: string) => readFileSync(join(dir, n), 'utf8')
@@ -56,6 +57,7 @@ beforeEach(() => {
   p.hackathonSourceState.findUnique.mockResolvedValue(null)
   p.hackathonSighting.findUnique.mockResolvedValue(null)
   p.hackathonSighting.create.mockResolvedValue({})
+  p.hackathonSighting.upsert.mockResolvedValue({})
   p.hackathon.findUnique.mockResolvedValue(null)
   let n = 0
   p.hackathon.create.mockImplementation(async () => ({ id: `h${++n}` }))
@@ -108,6 +110,7 @@ describe('model calls', () => {
     const mid = modelBudget(ctx(30_000))!
     expect(mid).toBeGreaterThanOrEqual(26_000)
     expect(mid).toBeLessThan(30_000)
+    expect(MIN_MODEL_MS).toBe(21_000) // generateStructured refuses under 20 s: a call needs one second more than its minimum
     expect(modelBudget(ctx(22_000))).toBeNull() // 22 s left minus the margin is under the minimum a call needs
     expect(modelBudget(ctx(0))).toBeNull()
   })
@@ -125,11 +128,12 @@ describe('model calls', () => {
     const result = emptyResult('x')
     const input = { text: 'the hackathon of the week was fun', links: [], source: 'DISCORD' as const, sourceRef: 'discord:1:2', excerpt: 'x' }
     await ingestText({ ...ctx(60_000), extract: vi.fn(async () => null) as never }, result, input, { n: 0 })
-    expect(p.hackathonSighting.create.mock.calls[0][0].data).toMatchObject({ source: 'DISCORD', sourceRef: 'discord:1:2', extracted: { noHackathon: true } })
-    expect(p.hackathonSighting.create.mock.calls[0][0].data.hackathonId).toBeUndefined()
-    p.hackathonSighting.create.mockClear()
+    expect(p.hackathonSighting.upsert.mock.calls[0][0].create).toMatchObject({ source: 'DISCORD', sourceRef: 'discord:1:2', extracted: { noHackathon: true } })
+    expect(p.hackathonSighting.upsert.mock.calls[0][0].create.hackathonId).toBeUndefined()
+    p.hackathonSighting.upsert.mockClear()
     await ingestText({ ...ctx(60_000), extract: vi.fn(async () => 'error') as never }, result, { ...input, sourceRef: 'discord:1:3' }, { n: 0 })
-    expect(p.hackathonSighting.create).not.toHaveBeenCalled()
+    // Only a failure count is kept (the post is still to be retried), never a "no hackathon" marker.
+    expect(p.hackathonSighting.upsert.mock.calls[0][0].create.extracted).toEqual({ errors: 1 })
     // A marked post is skipped without a model call next run.
     p.hackathonSighting.findUnique.mockResolvedValue({ id: 's' })
     const again = vi.fn()
@@ -139,7 +143,20 @@ describe('model calls', () => {
 
   it('a dry run writes no marker', async () => {
     await ingestText({ ...ctx(60_000), dryRun: true, extract: vi.fn(async () => null) as never }, emptyResult('x'), { text: 'hackathon', links: [], source: 'DISCORD', sourceRef: 'discord:1:4', excerpt: 'x' }, { n: 0 })
-    expect(p.hackathonSighting.create).not.toHaveBeenCalled()
+    expect(p.hackathonSighting.upsert).not.toHaveBeenCalled()
+  })
+})
+
+describe('the model budget needs more than the minimum a call accepts', () => {
+  it('a budget of exactly the structured-call minimum is refused; one second more is allowed', () => {
+    const now = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const at = (left: number): SourceCtx => ({ now: new Date(now), dryRun: false, fetchImpl: vi.fn() as never, model: 'm', maxNew: 15, deadline: now + left })
+    expect(modelBudget(at(23_000))).toBeNull() // 20 000 after the 3 s margin: exactly MIN_CALL_MS
+    expect(modelBudget(at(23_999))).toBeNull()
+    expect(modelBudget(at(24_000))).toBe(21_000)
+    expect(MIN_MODEL_MS).toBe(MIN_CALL_MS + 1_000)
+    spy.mockRestore()
   })
 })
 

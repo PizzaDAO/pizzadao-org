@@ -11,6 +11,12 @@ import type { CandidateFields, IngestOutcome, SightingInput } from './types'
 
 const trim = (s: string | null | undefined, n: number) => (s ? s.slice(0, n) : null)
 
+/** The failure count on a marker that only counts model errors; null for anything else (a real sighting or a "no hackathon" marker). */
+export function errorCount(extracted: unknown): number | null {
+  const e = extracted as { errors?: unknown; noHackathon?: unknown } | null | undefined
+  return e && typeof e.errors === 'number' && !e.noHackathon ? e.errors : null
+}
+
 export interface IngestResult {
   outcome: IngestOutcome
   hackathonId?: string
@@ -50,9 +56,11 @@ async function survivor(id: string): Promise<string> {
 export async function recordCandidate(fields: CandidateFields, sighting: SightingInput, opts: { dryRun?: boolean } = {}): Promise<IngestResult> {
   const existingSighting = await prisma.hackathonSighting.findUnique({
     where: { source_sourceRef: { source: sighting.source, sourceRef: sighting.sourceRef.slice(0, 200) } },
-    select: { id: true },
+    select: { id: true, extracted: true },
   })
-  if (existingSighting) return { outcome: 'duplicate_sighting' }
+  if (existingSighting && errorCount(existingSighting.extracted) === null) return { outcome: 'duplicate_sighting' }
+  // A marker that only counted model failures gives way to the real sighting of this post.
+  if (existingSighting && !opts.dryRun) await prisma.hackathonSighting.delete({ where: { id: existingSighting.id } })
 
   const norm = fields.url ? normalizeHackathonUrl(fields.url) : null
   if (fields.url && !norm) return { outcome: 'skipped' }

@@ -18,6 +18,20 @@ beforeEach(() => {
   p.hackathon.create.mockResolvedValue({ id: 'h1' })
 })
 
+describe('recordCandidate and failure markers', () => {
+  it('a marker that only counted model failures is replaced by the real sighting when the post finally works', async () => {
+    p.hackathonSighting.findUnique.mockResolvedValue({ id: 'marker', extracted: { errors: 2 } })
+    expect((await recordCandidate(fields, sighting)).outcome).toBe('created')
+    expect(p.hackathonSighting.delete).toHaveBeenCalledWith({ where: { id: 'marker' } })
+  })
+
+  it('a given-up marker still counts as seen', async () => {
+    p.hackathonSighting.findUnique.mockResolvedValue({ id: 'm', extracted: { errors: 3, noHackathon: true } })
+    expect((await recordCandidate(fields, sighting)).outcome).toBe('duplicate_sighting')
+    expect(p.hackathonSighting.delete).not.toHaveBeenCalled()
+  })
+})
+
 describe('recordCandidate', () => {
   it('creates a CANDIDATE with its sighting and an audit event', async () => {
     const r = await recordCandidate(fields, sighting)

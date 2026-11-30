@@ -9,7 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import type { z } from 'zod'
 import { isFallbackWorthy, summaryFallbackModel } from '@/app/lib/calls/summarize'
 
-const MIN_CALL_MS = 20_000
+export const MIN_CALL_MS = 20_000
 const PRIMARY_SHARE = 0.6
 export const DEFAULT_STRUCTURED_BUDGET_MS = 120_000
 
