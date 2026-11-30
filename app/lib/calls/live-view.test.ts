@@ -222,6 +222,34 @@ describe('scheduleButton', () => {
   })
 })
 
+describe('xAmplify and kitchenButton', () => {
+  const checklistCall = { ...session, crewId: 'community_call', eventId: '77', channelId: 'chan', streamLink: 'https://x.com/pizzadao/status/9' }
+  const settingsWith = (over: Record<string, unknown>) =>
+    fakeSettings({ 'calls.liveViewEnabled': true, ['calls.hostChecklist' as SettingKey]: '0:00 | Amplify the stream on X', 'calls.liveAnnounceXTemplate': 'Live!', 'calls.kitchenChannelId': '123456789012345678', ...over } as never)
+  const call = async (settings: Settings) => (await view({ settings })).calls[0]
+  beforeEach(() => vi.mocked(prisma.callLiveSession.findMany).mockResolvedValue([checklistCall] as never))
+  it('xAmplify is set only for a host, with the switch on and a stream link', async () => {
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: true, checklist: true })
+    const on = (await call(settingsWith({ 'calls.xIntentButtonsEnabled': true }))).xAmplify
+    expect(on?.post).toContain('https://x.com/intent/post?')
+    expect(on?.repost).toBe('https://x.com/intent/retweet?tweet_id=9')
+    expect((await call(settingsWith({ 'calls.xIntentButtonsEnabled': false }))).xAmplify).toBeNull()
+    vi.mocked(prisma.callLiveSession.findMany).mockResolvedValue([{ ...checklistCall, streamLink: null }] as never)
+    expect((await call(settingsWith({ 'calls.xIntentButtonsEnabled': true }))).xAmplify).toBeNull()
+    vi.mocked(prisma.callLiveSession.findMany).mockResolvedValue([checklistCall] as never)
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: true })
+    expect((await call(settingsWith({ 'calls.xIntentButtonsEnabled': true }))).xAmplify).toBeNull()
+  })
+  it('kitchenButton needs a host, the switch and a kitchen channel', async () => {
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: true, checklist: true })
+    expect((await call(settingsWith({ 'calls.kitchenButtonEnabled': true }))).kitchenButton).toBe(true)
+    expect((await call(settingsWith({ 'calls.kitchenButtonEnabled': false }))).kitchenButton).toBe(false)
+    expect((await call(settingsWith({ 'calls.kitchenButtonEnabled': true, 'calls.kitchenChannelId': '' }))).kitchenButton).toBe(false)
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: true })
+    expect((await call(settingsWith({ 'calls.kitchenButtonEnabled': true }))).kitchenButton).toBe(false)
+  })
+})
+
 describe('polling cost', () => {
   it('builds the session-wide view once per ~3 s for all viewers; a viewer adds only their own votes', async () => {
     vi.mocked(prisma.callLiveItem.findMany).mockResolvedValue([item('a')] as never)

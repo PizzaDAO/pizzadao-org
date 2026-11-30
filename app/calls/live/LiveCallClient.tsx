@@ -17,7 +17,7 @@ import type { PollView, QuestionView } from "@/app/lib/calls/live-qa";
 const MAX_QUESTION = 280;
 
 type PublicResponse = { calls: PublicLive[]; pollSeconds: number };
-type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton">>;
+type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton" | "xAmplify" | "kitchenButton">>;
 
 interface State {
     signedIn: boolean;
@@ -199,7 +199,7 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
                 </section>
             ) : (
                 <>
-                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
+                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} xAmplify={live.xAmplify ?? null} kitchenButton={live.kitchenButton ?? false} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
                     {live.crew && <CrewSection crew={live.crew} />}
                     <PresentSection present={live.present ?? []} stoppedBy={live.stoppedBy ?? []} />
                     <ItemsSection items={items} locked={live.itemsLocked ?? null} />
@@ -255,7 +255,7 @@ function UpdatesPreviewPanel({ state, data }: { state: "idle" | "busy" | "error"
 }
 
 /** The Community Call run-of-show. Ticks are kept in this browser only (per call). */
-function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; crewId: string | null; day: string }) {
+function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, xAmplify, kitchenButton, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; xAmplify: NonNullable<MemberCall["xAmplify"]> | null; kitchenButton: boolean; crewId: string | null; day: string }) {
     const t = useTranslations("callsPage.live");
     const [song, setSong] = useState<"idle" | "busy" | "ok" | "error">("idle");
     const playSong = async () => {
@@ -293,6 +293,21 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
     };
     const scheduleAgain = () => {
         if (window.confirm(t("scheduleAgainConfirm"))) void postSchedule();
+    };
+    const [kitchen, setKitchen] = useState<{ state: "idle" | "busy" | "ok" | "error"; message?: string }>({ state: "idle" });
+    const postKitchen = async () => {
+        setKitchen({ state: "busy" });
+        try {
+            const res = await fetch("/api/calls/live/kitchen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId }) });
+            const body = (await res.json().catch(() => ({}))) as { error?: string };
+            if (res.ok) setKitchen({ state: "ok", message: t("kitchenPosted") });
+            else setKitchen({ state: "error", message: t(body.error === "empty" ? "kitchenEmpty" : body.error === "preview" ? "updatesPreview" : "kitchenError") });
+        } catch {
+            setKitchen({ state: "error", message: t("kitchenError") });
+        }
+    };
+    const kitchenAgain = () => {
+        if (window.confirm(t("kitchenAgainConfirm"))) void postKitchen();
     };
     const [preview, setPreview] = useState<{ open: boolean; state: "idle" | "busy" | "error"; data?: UpdatesPreview }>({ open: false, state: "idle" });
     const togglePreview = async () => {
@@ -399,6 +414,41 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
             )}
         </span>
     );
+    // The kitchen button sits on the missions step; the X buttons on the step about X (step text only, so a note never steals them).
+    const kitchenStep = kitchenButton ? steps.findIndex((st) => /missions|kitchen/i.test(st.step)) : -1;
+    const kitchenControl = (
+        <span className="mt-2 flex flex-wrap items-center gap-3">
+            {kitchen.state === "ok" ? (
+                <>
+                    <span className="text-sm text-foreground/70">{kitchen.message}</span>
+                    <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-sm text-foreground/60 underline" onClick={kitchenAgain}>
+                        {t("kitchenAgain")}
+                    </button>
+                </>
+            ) : (
+                <>
+                    <button type="button" className={pillInk} onClick={postKitchen} disabled={kitchen.state === "busy"}>
+                        {kitchen.state === "busy" ? t("kitchenStarting") : t("postKitchen")}
+                    </button>
+                    {kitchen.state === "error" && <span className="text-sm text-tomato-deep">{kitchen.message}</span>}
+                </>
+            )}
+        </span>
+    );
+    const xStep = xAmplify ? steps.findIndex((st) => /amplif|\bon x\b/i.test(st.step)) : -1;
+    const xControl = xAmplify ? (
+        <span className="mt-2 flex flex-wrap items-center gap-3">
+            <a className={pillInk} href={xAmplify.post} target="_blank" rel="noopener noreferrer">
+                {t("postOnX")}
+            </a>
+            {xAmplify.repost && (
+                <a className={smallBtn} href={xAmplify.repost} target="_blank" rel="noopener noreferrer">
+                    {t("repostOnX")}
+                </a>
+            )}
+            <span className="text-sm text-foreground/60">{t("xHint")}</span>
+        </span>
+    ) : null;
     return (
         <section className={`${paperCard} min-w-0 p-5`} aria-labelledby="host-checklist-title">
             <h2 id="host-checklist-title" className="m-0 text-lg font-bold">{t("checklistTitle")}</h2>
@@ -427,6 +477,8 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
                             </div>
                         )}
                         {i === scheduleStep && <div className="pl-7">{scheduleControl}</div>}
+                        {i === kitchenStep && <div className="pl-7">{kitchenControl}</div>}
+                        {i === xStep && <div className="pl-7">{xControl}</div>}
                         {i === songStep && <div className="pl-7">{songButton}</div>}
                     </li>
                 ))}
