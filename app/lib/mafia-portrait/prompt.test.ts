@@ -28,6 +28,17 @@ describe("buildPortraitPrompt", () => {
     expect(p).toContain("No lettering, labels, captions, logos, watermarks, or typography.");
   });
 
+  it("asks for a flat tan waist-up portrait with no weapons (D2, D3, D4, D6)", () => {
+    const p = buildPortraitPrompt({ name: "Tony" });
+    expect(p).toContain("#E8C48E");
+    expect(p).toContain("NOT 3D");
+    expect(p).toContain("Waist-up");
+    expect(p).toContain("NO weapons");
+    expect(p).not.toContain("threatening");
+    expect(p).not.toContain("intimidating");
+    expect(p).not.toContain("full-body");
+  });
+
   it("rejects an empty name", () => {
     expect(() => buildPortraitPrompt({ name: ' "`\n ' })).toThrow();
   });

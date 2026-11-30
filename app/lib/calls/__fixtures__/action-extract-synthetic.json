@@ -1,0 +1,179 @@
+{
+ "names": {
+  "111111111111111111": "Rosa Basil",
+  "222222222222222222": "Tomas Crust",
+  "333333333333333333": "Nina Oregano",
+  "444444444444444444": "Pete Pesto",
+  "555555555555555555": "Metalhead"
+ },
+ "segments": [
+  {
+   "discordId": "111111111111111111",
+   "startMs": 0,
+   "endMs": 4000,
+   "text": "Welcome everyone to the test call, let us go through the checklist for the launch page."
+  },
+  {
+   "discordId": "444444444444444444",
+   "startMs": 1000,
+   "endMs": 5000,
+   "text": "Welcome everyone to the test call, let us go through the checklist for the launch page."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 6000,
+   "endMs": 10000,
+   "text": "Step one, the page title needs to say Launch Night instead of Launch Evening."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 11000,
+   "endMs": 15000,
+   "text": "Step two, move the signup button above the fold."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 16000,
+   "endMs": 20000,
+   "text": "Step three, replace the hero picture with the new oven photo."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 21000,
+   "endMs": 25000,
+   "text": "Step four, add the date and the city under the title."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 26000,
+   "endMs": 30000,
+   "text": "Step five, the footer links should open in a new tab."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 31000,
+   "endMs": 35000,
+   "text": "Step six, add alt text to every picture on the page."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 36000,
+   "endMs": 40000,
+   "text": "Step seven, shorten the intro paragraph to two sentences."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 41000,
+   "endMs": 45000,
+   "text": "Step eight, add a link to the rules page at the bottom."
+  },
+  {
+   "discordId": "222222222222222222",
+   "startMs": 47000,
+   "endMs": 51000,
+   "text": "Yeah, exactly."
+  },
+  {
+   "discordId": "222222222222222222",
+   "startMs": 50000,
+   "endMs": 54000,
+   "text": "I will show you the build of the new banner next week."
+  },
+  {
+   "discordId": "333333333333333333",
+   "startMs": 52000,
+   "endMs": 52000,
+   "text": "We really need a way to list the attendees after each event",
+   "kind": "chat",
+   "id": "c:900000000000000001",
+   "name": "Nina Oregano"
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 55000,
+   "endMs": 59000,
+   "text": "Nina typed that we need a way to list attendees after each event, so let us plan an attendee export."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 61000,
+   "endMs": 65000,
+   "text": "The export could be a csv file, or maybe a page, we can decide later."
+  },
+  {
+   "discordId": "222222222222222222",
+   "startMs": 66000,
+   "endMs": 70000,
+   "text": "A csv is easiest, the page can come after."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 71000,
+   "endMs": 75000,
+   "text": "Okay, csv first, with name and city columns."
+  },
+  {
+   "discordId": "222222222222222222",
+   "startMs": 76000,
+   "endMs": 80000,
+   "text": "And the date of the event too."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 81000,
+   "endMs": 85000,
+   "text": "Good, csv with name, city and event date."
+  },
+  {
+   "discordId": "222222222222222222",
+   "startMs": 84000,
+   "endMs": 84000,
+   "text": "@Metalhead please add a reminder command for the weekly call",
+   "kind": "chat",
+   "id": "c:900000000000000002",
+   "name": "Tomas Crust"
+  },
+  {
+   "discordId": "333333333333333333",
+   "startMs": 86000,
+   "endMs": 86000,
+   "text": "@Metalhead can you post the agenda one hour before the call",
+   "kind": "chat",
+   "id": "c:900000000000000003",
+   "name": "Nina Oregano"
+  },
+  {
+   "discordId": "222222222222222222",
+   "startMs": 88000,
+   "endMs": 88000,
+   "text": "Metalhead should show the next event in the status line",
+   "kind": "chat",
+   "id": "c:900000000000000004",
+   "name": "Tomas Crust"
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 92000,
+   "endMs": 96000,
+   "text": "Everybody please read the new rules page before the next call."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 98000,
+   "endMs": 102000,
+   "text": "We could also hold a pizza party on the roof, but I think the weather is too unreliable, so no."
+  },
+  {
+   "discordId": "111111111111111111",
+   "startMs": 104000,
+   "endMs": 108000,
+   "text": "That is it, thanks all, see you next week."
+  },
+  {
+   "discordId": "555555555555555555",
+   "startMs": 106000,
+   "endMs": 109000,
+   "text": "Action item recorded: reminder command."
+  }
+ ]
+}

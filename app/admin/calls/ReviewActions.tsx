@@ -40,6 +40,10 @@ export interface ReviewLabels {
     /** Shown beside an item whose linked follow-ups say it is in progress / done (live status on). */
     followUpInProgress?: string;
     followUpDone?: string;
+    /** Steps (details) of an action item: heading, remove button, input label. */
+    stepsHeading?: string;
+    removeStep?: string;
+    stepLabel?: string;
 }
 
 type Busy = "save" | "regenerate" | "publish" | null;
@@ -53,6 +57,11 @@ export interface ActionItem {
     evidence?: Evidence[];
     /** Stable id of the stored item (set by the server). The editor never shows it; it is sent back so a reworded item keeps its follow-up links. */
     key?: string;
+    /** From the two-pass extraction (action-extract.ts). The editor never shows them; attachKeys puts them back so a save keeps them. */
+    details?: string[];
+    atMs?: number;
+    kind?: "task" | "build";
+    confidence?: "high" | "medium" | "low";
 }
 export interface Chapter {
     startMs: number;
@@ -69,6 +78,8 @@ function clock(ms: number): string {
 }
 
 export const MAX_LIST = 30;
+/** Action items: the two-pass extraction (calls.actionExtractEnabled) can store up to 40. */
+export const MAX_ACTION_ITEMS = 40;
 
 const BY = "by: ";
 /** A done item's line starts with this marker in the editor; the checkbox under the box toggles it. */
@@ -138,7 +149,7 @@ export function parseActionItems(raw: string): ActionItem[] {
  * else an unused item with the same text. Anything else is left without (the server then matches by
  * position / similarity or gives it a new key, and never trusts a key it does not know).
  */
-export function attachKeys(parsed: ActionItem[], initial: ActionItem[]): ActionItem[] {
+export function attachKeys(parsed: ActionItem[], initial: ActionItem[], steps?: Record<string, string[]>): ActionItem[] {
     const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
     const used = new Set<string>();
     return parsed.map((p, i) => {
@@ -146,8 +157,23 @@ export function attachKeys(parsed: ActionItem[], initial: ActionItem[]): ActionI
         const cand = here?.key && !used.has(here.key) && norm(here.text) === norm(p.text) ? here : initial.find((x) => x.key && !used.has(x.key) && norm(x.text) === norm(p.text));
         if (!cand?.key) return p;
         used.add(cand.key);
-        return { ...p, key: cand.key };
+        // Fields the text editor cannot show travel with the item they belong to (same key = same item). The reviewer's
+        // step list (when given) wins, also when it is empty: [] tells the server the steps were removed on purpose.
+        // An item that loses its key here (reworded) is matched by the server, which then keeps these fields by key.
+        const own = steps?.[cand.key];
+        const details = own ?? cand.details;
+        return { ...p, key: cand.key, ...(details && (details.length || own) ? { details } : {}), ...(cand.atMs !== undefined ? { atMs: cand.atMs } : {}), ...(cand.kind ? { kind: cand.kind } : {}), ...(cand.confidence ? { confidence: cand.confidence } : {}) };
     });
+}
+/** The steps (details) of every stored item that has some, by item key. */
+export function stepsByKey(items: ActionItem[]): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const it of items) if (it.key && it.details?.length) out[it.key] = [...it.details];
+    return out;
+}
+/** Steps after the reviewer removed step j of the item with this key (the others keep their order). */
+export function removeStep(steps: Record<string, string[]>, key: string, j: number): Record<string, string[]> {
+    return { ...steps, [key]: (steps[key] ?? []).filter((_, n) => n !== j) };
 }
 /** "m:ss Title" or "h:mm:ss Title" per line. */
 export function formatChapters(chapters: Chapter[]): string {
@@ -201,6 +227,9 @@ export function ReviewActions({
     const [summary, setSummary] = useState(initialSummary);
     const [actionItems, setActionItems] = useState(formatActionItems(initialActionItems));
     const [chapters, setChapters] = useState(formatChapters(initialChapters));
+    // The steps of each stored item, by its key: edited or removed one by one under the action items box.
+    const initialSteps = stepsByKey(initialActionItems);
+    const [steps, setSteps] = useState<Record<string, string[]>>(initialSteps);
     const [busy, setBusy] = useState<Busy>(null);
     const [message, setMessage] = useState<"saved" | "error" | null>(null);
     const [problem, setProblem] = useState<string | null>(null);
@@ -212,7 +241,8 @@ export function ReviewActions({
         title !== initialTitle ||
         summary !== initialSummary ||
         actionItems !== formatActionItems(initialActionItems) ||
-        chapters !== formatChapters(initialChapters);
+        chapters !== formatChapters(initialChapters) ||
+        JSON.stringify(steps) !== JSON.stringify(initialSteps);
     useEffect(() => {
         setReviewDirty(dirty);
         return () => setReviewDirty(false);
@@ -237,7 +267,7 @@ export function ReviewActions({
 
     /** A clear message for input we can see is invalid, instead of a generic failure. */
     function validate(): string | null {
-        if (parseActionItems(actionItems).length > MAX_LIST) return labels.tooManyItems;
+        if (parseActionItems(actionItems).length > MAX_ACTION_ITEMS) return labels.tooManyItems;
         if (parseChapters(chapters).length > MAX_LIST) return labels.tooManyChapters;
         const bad = invalidChapterLines(chapters);
         if (bad.length > 0) return labels.badChapter.replace("{line}", bad[0]);
@@ -251,8 +281,10 @@ export function ReviewActions({
             body: JSON.stringify({
                 title,
                 summary,
-                actionItems: attachKeys(parseActionItems(actionItems), initialActionItems),
+                actionItems: attachKeys(parseActionItems(actionItems), initialActionItems, steps),
                 chapters: parseChapters(chapters),
+                // Every loaded item's steps by the key it was loaded with, so a reworded item still gets the reviewer's edits.
+                steps,
             }),
         });
 
@@ -325,6 +357,34 @@ export function ReviewActions({
                             )}
                         </div>
                     ))}
+                </div>
+            )}
+            {initialActionItems.some((it) => it.key && it.details?.length) && (
+                <div className="grid gap-2">
+                    <span className="text-sm font-semibold">{labels.stepsHeading ?? "Steps"}</span>
+                    {initialActionItems
+                        .filter((it) => it.key && it.details?.length)
+                        .map((it) => (
+                            <div key={it.key} className="grid gap-1">
+                                <span className="text-xs text-foreground/60">{it.text}</span>
+                                {(steps[it.key as string] ?? []).map((d, j) => (
+                                    <div key={j} className="flex items-center gap-2">
+                                        <input
+                                            type="text"
+                                            value={d}
+                                            maxLength={200}
+                                            onChange={(e) => setSteps({ ...steps, [it.key as string]: (steps[it.key as string] ?? []).map((x, n) => (n === j ? e.target.value : x)) })}
+                                            aria-label={`${labels.stepLabel ?? "Step"}: ${it.text}`}
+                                            className={`${field} text-sm`}
+                                            style={fieldStyle}
+                                        />
+                                        <button type="button" onClick={() => setSteps(removeStep(steps, it.key as string, j))} className="btn-pill" aria-label={`${labels.removeStep ?? "Remove step"}: ${d}`}>
+                                            {labels.removeStep ?? "Remove step"}
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        ))}
                 </div>
             )}
             <label className="grid gap-1">

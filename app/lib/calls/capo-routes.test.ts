@@ -16,6 +16,7 @@ vi.mock('@/app/lib/calls/recordings', () => ({
   unpublishRecording: vi.fn(),
   updateRecordingText: vi.fn(),
   generateAndStoreSummary: vi.fn(),
+  extractActionItemsForRecording: vi.fn(async () => 'off'),
   getRecording: vi.fn(),
   setSpeakerRedacted: vi.fn(),
   setSegmentRedacted: vi.fn(),

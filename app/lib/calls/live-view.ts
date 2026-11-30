@@ -18,6 +18,7 @@ import { personRef, resolveMemberIds, resolveMemberNames, type PersonRef } from 
 import { memberQaView, SHARED_VIEW_TTL_MS, type PollView, type QuestionView } from './live-qa'
 import { isCrewExcluded, loadPostFilter, mentionsBlockedTerm, type PostFilter } from './post-filters'
 import { cleanSuggestedBy } from './summarize'
+import { liveCredit } from './live-items'
 import { excludedFromSettings } from './attendance-exclude'
 import { loadCrewContext, type CrewContext } from './crew-context'
 import { resolvePfpUrlsAsync } from '@/app/lib/pfp'
@@ -182,7 +183,7 @@ async function buildShared(s: Session, filter: PostFilter | null, excluded: Read
   return {
     items: rows.map((r) => {
       // One known speaker is credited; several (unclear who) or none leave it empty. "Speaker N" is never shown.
-      const first = r.speakerIds.length === 1 ? r.speakerIds[0] : undefined
+      const first = liveCredit(r) ?? undefined
       const name = cleanSuggestedBy(first ? names.get(first) ?? null : null)
       return {
         id: r.id,

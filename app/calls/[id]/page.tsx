@@ -11,6 +11,7 @@ import { completedLevel } from "@/app/lib/level-display";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { EVERYONE_OWNER } from "@/app/lib/calls/action-rules";
 import { getLocale, getTranslations } from "next-intl/server";
 import { callDateTimeFormat } from "@/app/lib/calls/format-call-time";
 import { asSegments, getPublishedRecording } from "@/app/lib/calls/recordings";
@@ -62,7 +63,7 @@ export default async function PublishedCallPage({ params }: Params) {
     const names = new Map(rec.speakers.map((s) => [s.discordId, displaySpeakerName(s.discordId, s.displayName, speakerText)]));
     const attendees = await loadCallAttendees(rec, speakerText);
     const segments = showTranscript ? asSegments(rec.transcript) : [];
-    const actionItems = (!showActionItems ? [] : Array.isArray(rec.actionItems) ? rec.actionItems : []) as Array<{ text?: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: unknown }>;
+    const actionItems = (!showActionItems ? [] : Array.isArray(rec.actionItems) ? rec.actionItems : []) as Array<{ text?: string; owner?: string; suggestedBy?: string; done?: boolean; evidence?: unknown; details?: unknown }>;
     // Live status (calls.recapLiveStatusEnabled): follow-up answers and finished-work links next to each item; off, only what the reviewers marked.
     const views = actionItems.length > 0 && (await recapLiveStatusEnabled().catch(() => false)) ? await loadActionViews(rec, await loadPostFilter().catch(() => null)) : null;
     const stateOf = (item: { done?: boolean }, i: number) => (views ? (views[i]?.state ?? null) : item.done ? "done" : null);
@@ -130,8 +131,18 @@ export default async function PublishedCallPage({ params }: Params) {
                                     ) : item.owner || item.suggestedBy ? (
                                         <span className="text-foreground/60">
                                             {" "}
-                                            ({[item.owner ? t("ownerIs", { name: item.owner }) : "", item.suggestedBy ? t("suggestedBy", { name: item.suggestedBy }) : ""].filter(Boolean).join(", ")})
+                                            ({[item.owner ? t("ownerIs", { name: item.owner === EVERYONE_OWNER ? t("ownerEveryone") : item.owner }) : "", item.suggestedBy ? t("suggestedBy", { name: item.suggestedBy }) : ""].filter(Boolean).join(", ")})
                                         </span>
+                                    ) : null}
+                                    {Array.isArray(item.details) && item.details.some((d) => typeof d === "string" && d.trim()) ? (
+                                        <details className="mt-1">
+                                            <summary className="cursor-pointer text-sm text-foreground/60">{t("detailsCount", { count: item.details.filter((d) => typeof d === "string" && d.trim()).length })}</summary>
+                                            <ul className="m-0 mt-1 pl-5 grid gap-0.5 text-sm">
+                                                {item.details.filter((d): d is string => typeof d === "string" && !!d.trim()).map((d, j) => (
+                                                    <li key={j}>{d}</li>
+                                                ))}
+                                            </ul>
+                                        </details>
                                     ) : null}
                                 </li>
                             ))}

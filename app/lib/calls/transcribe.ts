@@ -17,7 +17,7 @@ import { prisma } from '@/app/lib/db'
 import { getObjectBytes } from './r2'
 import { loadSettings, type Settings } from '@/app/lib/settings'
 import { whisperPrompt } from './keyterms'
-import { asSegments, generateAndStoreSummaryResult, sanitizeSummaryError, type SummaryResult } from './recordings'
+import { asSegments, extractActionItemsForRecording, generateAndStoreSummaryResult, sanitizeSummaryError, type SummaryResult } from './recordings'
 import { DISCORD_ONLY, importedAllowed } from './imported'
 import type { TranscriptSegment } from './ingest-schema'
 import { analyzeTrack, extractSpeech, mapChunkResult, planSpeech, renderChunkWav, wordJoiner, type Region, type TrackLevels, type WordTime } from './speech'
@@ -677,6 +677,8 @@ export async function transcribeRecording(id: string, deps: TranscribeDeps = {})
     if (r === 'skipped') log('summary skipped on purpose (nothing was written)')
     // false (mocks / older callers) and 'failed' both mean the model did not produce a summary; 'skipped' is not a failure.
     if (r === false || r === 'failed') return 'transcribed-no-summary'
+    // Separate step with what is left of the function (calls.actionExtractEnabled; never throws; skipped under 30 s).
+    if (r === 'ok' || r === true) await extractActionItemsForRecording(id, { budgetMs: FUNCTION_LIMIT_MS - (clock() - startedMs) - 10_000 })
   }
   return 'transcribed'
 }
