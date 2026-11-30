@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { clipKey, defaultSynth, renderClips, TTS_MODEL, type TtsDeps } from './tts'
+import { clipFolders, clipKey, defaultSynth, inspectClips, renderClips, TTS_MODEL, validDay, type TtsDeps } from './tts'
 
 const NOW = new Date('2026-11-12T12:00:00Z')
 const V = { voice: 'ash', instructions: 'Upbeat and clear.' }
@@ -91,5 +91,52 @@ describe('defaultSynth', () => {
   it('throws on a provider error without leaking the body', async () => {
     const fetchImpl = vi.fn(async () => new Response('secret details', { status: 500 }))
     await expect(defaultSynth('k', fetchImpl as unknown as typeof fetch)('x', { voice: 'ash', instructions: '', model: TTS_MODEL })).rejects.toThrow('OpenAI speech HTTP 500')
+  })
+})
+
+describe('call day folders', () => {
+  it('looks in the call day first, then today; ignores a bad day', () => {
+    expect(clipFolders(NOW, '2026-11-14')).toEqual(['2026-11-14', '2026-11-12'])
+    expect(clipFolders(NOW, '2026-11-12')).toEqual(['2026-11-12'])
+    expect(clipFolders(NOW, '../x')).toEqual(['2026-11-12'])
+    expect(validDay('2026-11-14/../..')).toBeUndefined()
+    expect(clipKey('hello', V, NOW, '2026-11-14')).toMatch(/^call-updates\/2026-11-14\//)
+  })
+
+  it('renders into the call day and finds that clip again on the day (cache hit, no synth)', async () => {
+    const d = deps()
+    const first = await renderClips([{ label: 'a', text: 'One' }], V, d, { day: '2026-11-14' })
+    expect(first.generated).toBe(1)
+    expect(vi.mocked(d.put).mock.calls[0][0]).toMatch(/^call-updates\/2026-11-14\//)
+    const later = deps({ ...d, now: () => new Date('2026-11-14T18:00:00Z'), synth: vi.fn(async () => new Uint8Array([9])) })
+    const again = await renderClips([{ label: 'a', text: 'One' }], V, later, { day: '2026-11-14' })
+    expect(again.cached).toBe(1)
+    expect(later.synth).not.toHaveBeenCalled()
+  })
+
+  it('a clip already in today\'s folder is reused before synthesizing', async () => {
+    const d = deps()
+    await renderClips([{ label: 'a', text: 'One' }], V, d)
+    const r = await renderClips([{ label: 'a', text: 'One' }], V, d, { day: '2026-11-14' })
+    expect(r.cached).toBe(1)
+    expect(d.synth).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('inspectClips', () => {
+  it('signs only clips that exist and never synthesizes', async () => {
+    const d = deps()
+    await renderClips([{ label: 'a', text: 'One' }], V, d, { day: '2026-11-14' })
+    vi.mocked(d.synth).mockClear()
+    const r = await inspectClips([{ label: 'a', text: 'One' }, { label: 'b', text: 'Two' }], V, d, { day: '2026-11-14' })
+    expect(r).toMatchObject({ ready: 1, total: 2 })
+    expect(r.audio.map((c) => c.label)).toEqual(['a'])
+    expect(d.synth).not.toHaveBeenCalled()
+    expect(d.put).toHaveBeenCalledTimes(1)
+  })
+
+  it('a storage failure reads as not ready', async () => {
+    const d = deps({ exists: vi.fn(async () => { throw new Error('r2 down') }) })
+    expect(await inspectClips([{ label: 'a', text: 'One' }], V, d)).toEqual({ ready: 0, total: 1, audio: [] })
   })
 })

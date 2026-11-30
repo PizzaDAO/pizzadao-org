@@ -12,11 +12,14 @@
  * Everything external is injected (UpdatesDeps), so the builder is testable without Discord or a DB.
  */
 import { createHash } from 'node:crypto'
+import { crewCallLines, parseCrewList, pendingLine, type WeekCall } from './crew-calls'
+import { scheduleEntries, scheduleSpoken, type ScheduledCrewCall } from './schedule'
 import type { CrewOption, CrewTaskDetail } from '@/app/lib/crew-mappings'
 import { normalizeCrewId } from '@/app/lib/crew-id'
 import { isCrewExcluded, mentionsBlockedTerm, type PostFilter } from '@/app/lib/calls/post-filters'
 import { buildAgendaBullets, type ActionItem } from '@/app/lib/call-agenda/rank'
 import type { Settings } from '@/app/lib/settings'
+import { resolveToggle } from '@/app/lib/settings/toggles'
 import {
   COMMAND_PHRASE,
   LEAD_IN_MAX_CHARS,
@@ -35,7 +38,11 @@ export const MAX_EVENTS = 2
 export const MAX_ANNOUNCEMENTS = 3
 
 /** Sections are dropped in this order (lowest ranked first) until the script fits the time budget. */
-export const DROP_ORDER: readonly UpdateSectionKey[] = ['announcements', 'events', 'priorities', 'task-changes', 'last-call']
+export const DROP_ORDER: readonly UpdateSectionKey[] = ['announcements', 'events', 'schedule', 'priorities', 'task-changes', 'crew-calls', 'last-call']
+/** The weekly crew-calls section is trimmed to the header and this many crew lines before any section is dropped. */
+export const CREW_CALLS_TRIM_TO = 2
+/** A last call older than this is not a "since the last call" window: the task changes look back at most this far. */
+export const TASK_WINDOW_MAX_MS = 14 * 24 * 3_600_000
 
 export interface UpdatesSettings {
   maxSeconds: number
@@ -49,6 +56,20 @@ export interface UpdatesSettings {
   leadIns?: string[]
   /** Percent chance (0-100) per section after the first. */
   leadInChance?: number
+  /** Skip the last-call section when the crew's newest published call is older than this many days. Absent: no cap. */
+  lastCallMaxAgeDays?: number
+  /** Crew ids that get the weekly crew-calls and schedule sections. Absent or empty: no crew does. */
+  weeklyCrews?: string[]
+  /** Crew-calls: add action item counts to each crew's line. */
+  crewCallsCounts?: boolean
+  /** Crew-calls: add a count-only line for calls still in review. */
+  crewCallsPending?: boolean
+}
+
+/** The crew's newest recording that is not rejected (a timestamp and a status, never any text). */
+export interface NewestCall {
+  startedAt: Date
+  status: string
 }
 
 export interface LastCallData {
@@ -70,6 +91,14 @@ export interface UpdatesDeps {
   /** Upcoming scheduled events in the next days, soonest first (the current call is excluded by the caller). */
   upcomingEvents: (now: Date) => Promise<Array<{ name: string; startsAt: Date }>>
   now: () => Date
+  /** The crew's newest non-rejected call. Absent: the last published call is taken as the newest. */
+  newestCall?: (crewId: string) => Promise<NewestCall | null>
+  /** Published calls of the past 7 days from every crew (selection and privacy rules are applied by the builder). */
+  weekCrewCalls?: (now: Date) => Promise<{ rows: WeekCall[]; importedOk: boolean }>
+  /** How many non-rejected, unpublished calls of the past 7 days a crew may have (labels only, no text). */
+  weekPendingCalls?: (now: Date, filter: PostFilter, ownCrewId?: string) => Promise<number>
+  /** Crew calls scheduled in the next 7 days. */
+  weekSchedule?: (now: Date) => Promise<ScheduledCrewCall[]>
   /** Uniform [0, 1) randomness for lead-ins; injectable (seeded) for tests. Defaults to Math.random. */
   random?: () => number
   /** The weekday label for an event ("Thursday", "today"); injectable for tests. */
@@ -138,6 +167,17 @@ export type ScriptResult =
       dropped: UpdateSectionKey[]
     }
   | { kind: 'none'; reason: 'crew-unknown' | 'excluded' | 'filter-unreadable' | 'empty' | 'error' }
+
+/** A small seeded PRNG (mulberry32) so the same call always gets the same lead-ins. */
+export function seededRandom(seed: string): () => number {
+  let a = createHash('sha256').update(seed).digest().readUInt32LE(0)
+  return () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
 
 export function parseSections(raw: string): UpdateSectionKey[] {
   const out: UpdateSectionKey[] = []
@@ -209,7 +249,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const andJoin = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
 
 /** Build the script for one crew. Never throws: a failure becomes { kind: 'none' }. */
-export async function buildUpdatesScript(crewId: string, settings: UpdatesSettings, deps: UpdatesDeps): Promise<ScriptResult> {
+export async function buildUpdatesScript(crewId: string, settings: UpdatesSettings, deps: UpdatesDeps, opts: { seed?: string } = {}): Promise<ScriptResult> {
   try {
     // Fail closed: an unreadable filter means no script, like the agenda and recap posts.
     let filter: PostFilter
@@ -230,12 +270,18 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     const blocked = (s: string | null | undefined) => mentionsBlockedTerm(s ?? '', filter)
     const wants = (k: UpdateSectionKey) => settings.sections.includes(k)
 
-    const last = wants('last-call') || wants('task-changes') ? await deps.lastCall(crew.id).catch(() => null) : null
+    const needLast = wants('last-call') || wants('task-changes')
+    const last = needLast ? await deps.lastCall(crew.id).catch(() => null) : null
+    const newest = needLast && deps.newestCall ? await deps.newestCall(crew.id).catch(() => null) : null
+    // A newer call that is not published yet (in review, or held) means the published one is NOT the last
+    // call: say nothing about last call rather than read an older one as if it were new.
+    const reviewPending = !!newest && newest.status !== 'PUBLISHED' && (!last || newest.startedAt.getTime() > last.startedAt.getTime())
+    const lastTooOld = !!last && !!settings.lastCallMaxAgeDays && now.getTime() - last.startedAt.getTime() > settings.lastCallMaxAgeDays * 86_400_000
     const sections = new Map<UpdateSectionKey, string[]>()
     const chatPosts = new Map<UpdateSectionKey, string[]>()
 
     // 1. From last call. Skipped when redactions are newer than the summary.
-    if (wants('last-call') && last && !last.redactionsStale) {
+    if (wants('last-call') && last && !last.redactionsStale && !reviewPending && !lastTooOld) {
       const redacted = new Set(last.redactedNames.map(norm).filter(Boolean))
       const kept = last.items.filter((a) => !blocked(a.text) && !blocked(a.owner))
       const done = kept.filter((a) => a.done === true).length
@@ -258,8 +304,12 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     }
 
     // 2. Task changes since the last call.
-    if (wants('task-changes') && last) {
-      const ch = await deps.taskChanges(crew.id, last.startedAt).catch(() => null)
+    // The window runs from the newest call that happened (a timestamp only, so an unreviewed call leaks
+    // nothing), at most 14 days back.
+    const sinceBase = newest?.startedAt ?? last?.startedAt
+    if (wants('task-changes') && sinceBase) {
+      const since = new Date(Math.max(sinceBase.getTime(), now.getTime() - TASK_WINDOW_MAX_MS))
+      const ch = await deps.taskChanges(crew.id, since).catch(() => null)
       if (ch) {
         const done = ch.done.filter((l) => !blocked(l))
         const created = ch.created.filter((l) => !blocked(l))
@@ -314,6 +364,27 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       if (posts.length) chatPosts.set('announcements', posts)
     }
 
+    // 6. What the crews did in the past 7 days, and 7. this week's schedule: only on the listed crews' calls.
+    const weekly = (settings.weeklyCrews ?? []).map(normalizeCrewId).includes(crew.id)
+    if (wants('crew-calls') && weekly && deps.weekCrewCalls) {
+      const wk = await deps.weekCrewCalls(now).catch(() => null)
+      if (wk) {
+        const lines = crewCallLines(wk.rows, { filter, importedOk: wk.importedOk, ownCrewId: crew.id, now, counts: settings.crewCallsCounts === true, say })
+        if (lines.length) {
+          const pendingN = settings.crewCallsPending && deps.weekPendingCalls ? await deps.weekPendingCalls(now, filter, crew.id).catch(() => 0) : 0
+          const pending = pendingLine(pendingN)
+          sections.set('crew-calls', ["Here's what the crews did this week.", ...lines, ...(pending ? [pending] : [])])
+        }
+      }
+    }
+    if (wants('schedule') && weekly && deps.weekSchedule) {
+      const events = await deps.weekSchedule(now).catch(() => null)
+      if (events) {
+        const lines = scheduleSpoken(scheduleEntries(events, { filter, now, ownCrewId: crew.id }), { now, say, dayLabel: deps.dayLabel ?? defaultDayLabel })
+        if (lines.length) sections.set('schedule', lines)
+      }
+    }
+
     // Intro and outro: a command phrase would let an echo trigger the voice commands, so fall back to the defaults.
     const safe = (t: string, fallback: string) => (COMMAND_PHRASE.test(t) || !speakable(t) ? fallback : t)
     const intro = speakable(safe(settings.intro, UPDATES_INTRO_DEFAULT).replace(/\{crew\}/g, crew.label), 200)
@@ -327,7 +398,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     // phrase as the previous lead-in. Never on the intro or outro.
     const pool = (settings.leadIns ?? []).filter((l) => l && !COMMAND_PHRASE.test(l))
     const chance = Math.max(0, Math.min(100, settings.leadInChance ?? 0)) / 100
-    const random = deps.random ?? Math.random
+    const random = deps.random ?? (opts.seed ? seededRandom(opts.seed) : Math.random)
     const rolls = order.map(() => ({ hit: random() < chance, pick: random() }))
     /** `limit` caps how many lead-ins are kept (the earliest ones), so they can be shed before sections. */
     let usedLeadIns = 0
@@ -364,6 +435,13 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     const fits = () => estimateSeconds(textOf(compose(keys, limit))) <= settings.maxSeconds
     while (limit > 0 && !fits()) limit--
     while (keys.length && !fits()) {
+      // The weekly crew-calls section is long: shed its last lines (the pending count, then the latest
+      // crews) before any whole section goes. The header and CREW_CALLS_TRIM_TO crew lines stay.
+      const cc = sections.get('crew-calls')
+      if (keys.includes('crew-calls') && cc && cc.length > 1 + CREW_CALLS_TRIM_TO) {
+        cc.pop()
+        continue
+      }
       const victim = DROP_ORDER.find((k) => keys.includes(k))!
       keys = keys.filter((k) => k !== victim)
       dropped.push(victim)
@@ -400,5 +478,9 @@ export function updatesSettings(settings: Settings, itemChars: number): UpdatesS
     itemChars,
     leadIns: parseLeadIns(settings.get('calls.updatesSectionLeadIns')),
     leadInChance: settings.get('calls.updatesLeadInChance'),
+    lastCallMaxAgeDays: settings.get('calls.updatesLastCallMaxAgeDays'),
+    weeklyCrews: parseCrewList(settings.get('calls.updatesCrewCallsOn')),
+    crewCallsCounts: resolveToggle('calls.updatesCrewCallsCounts', settings),
+    crewCallsPending: resolveToggle('calls.updatesCrewCallsPending', settings),
   }
 }
