@@ -58,6 +58,9 @@ export function PfpComposer({ memberId }: { memberId: string }) {
   const [original, setOriginal] = useState<OriginalBase | null>(null);
   const [candidate, setCandidate] = useState<{ url: string; from: OriginalBase; outfitId: number } | null>(null);
   const [generating, setGenerating] = useState<number | null>(null);
+  // "Redraw portrait": the server picks the next unused variant; draws count against the member's 5 a day.
+  const [redrawsLeft, setRedrawsLeft] = useState<number | null>(null);
+  const [redrawLeft, setRedrawLeft] = useState<number | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const drag = useRef<number | null>(null);
 
@@ -94,7 +97,7 @@ export function PfpComposer({ memberId }: { memberId: string }) {
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
-  async function generatePortrait() {
+  async function generatePortrait(redraw = false) {
     const name = state?.memberName?.trim();
     if (!name) { setError("We could not find your mafia name. Set it on your profile first."); return; }
     setBusy(true); setError(null);
@@ -102,10 +105,16 @@ export function PfpComposer({ memberId }: { memberId: string }) {
       const res = await fetch("/api/mafia-portrait", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, variant: 0 }),
+        body: JSON.stringify(redraw ? { name, variant: 1, redraw: true } : { name, variant: 0 }),
       });
+      if (res.status === 409 && redraw) { setRedrawsLeft(0); throw new Error("You have used all your redraws for this name."); }
       if (res.status === 429) throw new Error("You have used today's portraits. Try again tomorrow.");
       if (!res.ok) throw new Error("Portrait generation is not available right now. Try again later.");
+      if (redraw) {
+        const body = (await res.json().catch(() => null)) as { remaining?: number; redrawsLeft?: number } | null;
+        setRedrawLeft(typeof body?.remaining === "number" ? body.remaining : null);
+        setRedrawsLeft(typeof body?.redrawsLeft === "number" ? body.redrawsLeft : null);
+      }
       await load();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -344,10 +353,20 @@ export function PfpComposer({ memberId }: { memberId: string }) {
                 onChange={(e) => e.target.files?.[0] && uploadBase(e.target.files[0])} />
             </label>}
           </div>
+          {allowedKinds.includes("mafia") && state.bases.mafia && (
+            <p className="m-0 text-sm" data-testid="pfp-redraw">
+              <button type="button" disabled={busy || redrawsLeft === 0} onClick={() => generatePortrait(true)} className="font-semibold underline disabled:opacity-50">
+                {busy ? "Drawing..." : "Redraw portrait"}
+              </button>{" "}
+              <span className="text-foreground/60">
+                {redrawsLeft === 0 ? "No more redraws for this name." : redrawLeft !== null ? `${redrawLeft} left today.` : "Uses one of your 5 portraits a day."}
+              </span>
+            </p>
+          )}
           {allowedKinds.includes("mafia") && !state.bases.mafia && (
             <p className="m-0 rounded border p-3 text-sm" data-testid="pfp-no-portrait">
               Your PFP starts from your AI mafia portrait, and you do not have one yet.{" "}
-              <button type="button" disabled={busy} onClick={generatePortrait} className="font-semibold underline disabled:opacity-50">
+              <button type="button" disabled={busy} onClick={() => generatePortrait()} className="font-semibold underline disabled:opacity-50">
                 {busy ? "Drawing..." : "Generate your mafia portrait"}
               </button>
             </p>

@@ -37,7 +37,8 @@ import { PortraitUnavailable, generatePortrait } from "@/app/lib/mafia-portrait/
 import { canonicalCrews, canonicalTurtles, portraitCacheKey } from "@/app/lib/mafia-portrait/prompt";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Refs, a possible weapon redraw and the weapon check can take 60 to 100s.
+export const maxDuration = 150;
 
 const DEFAULT_DAILY_CAP = 300;
 
@@ -49,6 +50,9 @@ const bodySchema = z.object({
   turtles: z.array(z.string().max(40)).max(12).optional(),
   crews: z.array(z.string().max(60)).max(30).optional(),
   variant: z.number().int().min(0).max(4),
+  // Member "Redraw portrait": the server picks the member's next unused variant (the client cannot know it
+  // across visits); the variant above is then ignored.
+  redraw: z.boolean().optional(),
   // Anonymous browser id, for the funnel only (the public page has no session).
   actor: z.string().max(80).optional(),
   // Anonymous callers must present a name /api/namegen offered (see below).
@@ -70,11 +74,23 @@ const bodySchema = z.object({
 async function attachPortrait(
   row: { cacheKey: string; name: string; topping: string; filmKey: string; variant: number; animal: string; model: string; url: string; discordId: string | null },
   discordId: string,
+  opts: { bump?: boolean } = {},
 ) {
-  if (row.discordId === discordId) return;
+  // createdAt is bumped so the claimed or copied portrait is the member's newest base (the PFP editor takes the latest).
+  const now = new Date();
+  if (row.discordId === discordId) {
+    if (opts.bump) {
+      try {
+        await prisma.mafiaPortrait.updateMany({ where: { cacheKey: row.cacheKey, discordId }, data: { createdAt: now } });
+      } catch {
+        console.error("[mafia-portrait] could not bump portrait");
+      }
+    }
+    return;
+  }
   try {
     if (row.discordId === null) {
-      await prisma.mafiaPortrait.updateMany({ where: { cacheKey: row.cacheKey, discordId: null }, data: { discordId } });
+      await prisma.mafiaPortrait.updateMany({ where: { cacheKey: row.cacheKey, discordId: null }, data: { discordId, createdAt: now } });
       return;
     }
     await prisma.mafiaPortrait.upsert({
@@ -90,7 +106,7 @@ async function attachPortrait(
         url: row.url,
         discordId,
       },
-      update: {},
+      update: { createdAt: now },
     });
   } catch {
     console.error("[mafia-portrait] could not attach portrait to member");
@@ -124,7 +140,7 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-  const { variant } = parsed.data;
+  let variant = parsed.data.variant;
   const actor = activationActor(parsed.data.actor);
   const topping = parsed.data.topping ?? "";
   // Anonymous callers get no turtles/crews: the same name then shares one cache
@@ -145,13 +161,27 @@ export async function POST(req: Request) {
   }
 
   const settings = await loadSettings();
+  const redraw = !!discordId && parsed.data.redraw === true;
+  let redrawsLeft: number | undefined;
+  if (redraw && discordId) {
+    const keys = Array.from({ length: 5 }, (_, v) => portraitCacheKey({ name, turtles, crews, variant: v }));
+    const owned = await prisma.mafiaPortrait.findMany({
+      where: { discordId, cacheKey: { in: [...keys, ...keys.map((k) => `${k}:${discordId}`)] } },
+      select: { cacheKey: true },
+    });
+    const ownedKeys = new Set(owned.map((r) => r.cacheKey.split(":")[0]));
+    const next = keys.findIndex((k) => !ownedKeys.has(k));
+    if (next === -1) return NextResponse.json({ error: "No more redraws for this name", redrawsLeft: 0 }, { status: 409 });
+    variant = next;
+    redrawsLeft = 4 - next;
+  }
   const cacheKey = portraitCacheKey({ name, turtles, crews, variant });
 
   // Cache hits are free: they skip the limits and the provider.
   const hit = await prisma.mafiaPortrait.findUnique({ where: { cacheKey } });
   if (hit) {
-    if (discordId) await attachPortrait(hit, discordId);
-    return NextResponse.json({ url: hit.url, cached: true });
+    if (discordId) await attachPortrait(hit, discordId, { bump: redraw });
+    return NextResponse.json({ url: hit.url, cached: true, ...(redraw ? { redrawsLeft } : {}) });
   }
 
   // Spend caps fail CLOSED: if Redis is down (or, on Vercel, not configured so
@@ -202,11 +232,13 @@ export async function POST(req: Request) {
       code: info?.code,
     });
     const reason =
-      info?.name === "TimeoutError" || info?.name === "AbortError"
-        ? "timeout"
-        : e instanceof PortraitUnavailable && e.message.includes("upload")
-          ? "upload"
-          : "provider";
+      e instanceof PortraitUnavailable && e.message === "weapon"
+        ? "weapon"
+        : info?.name === "TimeoutError" || info?.name === "AbortError"
+          ? "timeout"
+          : e instanceof PortraitUnavailable && e.message.includes("upload")
+            ? "upload"
+            : "provider";
     recordActivationLater("portrait_failed", { discordId, actor, code: reason });
     return fallback("provider");
   }
@@ -230,8 +262,8 @@ export async function POST(req: Request) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       const winner = await prisma.mafiaPortrait.findUnique({ where: { cacheKey } });
       if (winner) {
-        if (discordId) await attachPortrait(winner, discordId);
-        return NextResponse.json({ url: winner.url, cached: true });
+        if (discordId) await attachPortrait(winner, discordId, { bump: redraw });
+        return NextResponse.json({ url: winner.url, cached: true, ...(redraw ? { redrawsLeft } : {}) });
       }
     }
     console.error("[mafia-portrait] could not store portrait row");
@@ -243,5 +275,6 @@ export async function POST(req: Request) {
     url: drawn.url,
     cached: false,
     remaining: own.remaining,
+    ...(redraw ? { redrawsLeft } : {}),
   });
 }

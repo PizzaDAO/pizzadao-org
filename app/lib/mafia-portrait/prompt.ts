@@ -78,6 +78,9 @@ export function propForCrews(crews: string[]): string | null {
   return crews.length ? CREW_PROPS[crews[0]] : null;
 }
 
+/** Warm tan paper, sampled from the hand-made crew PFPs and the X PFP thread. */
+export const PORTRAIT_BG_HEX = "#E8C48E";
+
 export type PortraitInput = { name: string; turtles?: unknown; crews?: unknown };
 
 /** Throws on an empty name: callers must have validated already. */
@@ -90,7 +93,7 @@ export function buildPortraitPrompt(input: PortraitInput): string {
   const accentLine = colors
     ? `\n- Accent colors: hatband ${colors[0]}, tie ${colors[1]}, pocket square ${colors[2]}.`
     : "";
-  const propLine = prop ? `\n- The character carries ${prop} as one of their accessories.` : "";
+  const propLine = prop ? `\n- The character carries ${prop} as its one prop.` : "";
 
   return `Create an original cartoon mafia character named **"${name}"**.
 
@@ -98,33 +101,38 @@ export function buildPortraitPrompt(input: PortraitInput): string {
 Interpret the name creatively to design a memorable, visually distinctive mobster. Use the name's meaning, wordplay, cultural associations, personality, and imagery to inspire the character's appearance. If the name suggests an animal, food, object, profession, or recognizable archetype, incorporate that concept directly into the character's anatomy, costume, or accessories.
 
 **Visual style**
-- Bold, polished 2D cartoon illustration with a cohesive, collectible-character aesthetic.
+- Flat 2D vintage cartoon in the style of a 1940s to 1950s screen-printed poster: thick, even dark-brown outlines; flat solid color fills with at most one simple cel shadow tone; limited warm palette; subtle paper grain.
+- NOT 3D, NOT a render, no glossy or specular highlights, no gradients, no airbrushing, no drop shadow, no photorealism.
 - Expressive facial features, exaggerated proportions, and a strong, instantly recognizable silhouette.
-- Clean, confident outlines, smooth shapes, rich colors, and carefully controlled shading.
-- Playful, charismatic, and slightly intimidating, balancing organized-crime attitude with cartoon humor.
-- Professional character-design quality, not photorealistic or generic AI fantasy artwork.
+- Playful and charismatic, balancing organized-crime style with cartoon humor.
+- Professional character-design quality, not generic AI fantasy artwork.
+
+**Background**
+- Solid warm tan paper background, color ${PORTRAIT_BG_HEX}, with a faint paper texture, filling the whole square edge to edge. Never transparent, never white, never a scene.
 
 **Mafia aesthetic**
 - Draw inspiration from classic American and Italian gangster imagery.
 - Incorporate appropriate mobster clothing such as tailored suits, pinstripe jackets, fedoras with contrasting hatbands, ties, dress shirts, waistcoats, or overcoats.
 - Choose a distinctive color palette and accent colors appropriate to the character concept.${accentLine}
-- Add personality through facial expressions, posture, and one or two carefully chosen accessories.${propLine}
+- Add personality through facial expressions, posture, and one carefully chosen accessory.${propLine}
 - The character should look like a member of a colorful cartoon mafia family, not simply a person wearing a costume.
 
 **Creative interpretation**
 - Prioritize clever visual storytelling over literal interpretation.
 - When appropriate, transform the character's actual head, face, or body into an element suggested by the name, rather than merely having the character hold that element.
 - Blend unusual anatomical elements naturally into the cartoon design.
-- Give the character a memorable attitude: smug, mischievous, calculating, threatening, charming, eccentric, or comically self-important.
+- Give the character a memorable attitude: confident, charming, mischievous, smug or comically self-important; playful, never menacing.
 - Avoid repetitive designs, generic human faces, and defaulting to the same suit and pose for every character.
 - Each new character must be unique but visually compatible with the rest of the collection.
 
 **Composition**
 - Show a single character, centered, with the entire head, hat, and important costume details clearly visible.
-- Use a three-quarter or full-body composition as appropriate to communicate the character concept.
-- Create a clear silhouette suitable for a collectible character portrait or profile image.
-- Use a simple, unobtrusive background so the character remains the focus.
-- Do not crop important accessories or anatomical features.
+- Waist-up portrait: head, shoulders and upper torso, the head in the upper-middle of the frame, the character filling about 85% of the frame height, with a small margin above the hat. The design must read clearly as a small round profile picture.
+- Do not crop the hat or important accessories or anatomical features.
+
+**No weapons**
+- ABSOLUTELY NO weapons of any kind: no guns, tommy guns, pistols, rifles, knives, blades, bats, brass knuckles, explosives, or anything shaped like one. If the name mentions a weapon, interpret it as a pizza or kitchen object instead.
+- Hands hold at most one prop, and it must be clearly recognisable at avatar size (a pizza slice, pizza box, rolling pin, espresso cup, cigar).
 
 **Output requirements**
 - One finished character illustration.
@@ -144,6 +152,6 @@ export function portraitCacheKey(input: PortraitInput & { variant: number }): st
   const turtles = canonicalTurtles(input.turtles).join(",");
   const crews = canonicalCrews(input.crews).join(",");
   return createHash("sha256")
-    .update(`v2|${name}|${turtles}|${crews}|${input.variant}`)
+    .update(`v3|${name}|${turtles}|${crews}|${input.variant}`)
     .digest("hex");
 }

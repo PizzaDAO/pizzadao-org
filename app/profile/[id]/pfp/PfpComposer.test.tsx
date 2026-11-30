@@ -47,6 +47,21 @@ describe("PfpComposer", () => {
     expect(JSON.parse(String(post[1]?.body))).toEqual({ name: "Tony Soprano", variant: 0 });
   });
 
+  it("offers Redraw portrait to a member who has one, and asks the server for the next variant", async () => {
+    const calls: Array<[string, RequestInit | undefined]> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push([url, init]);
+      if (url === "/api/mafia-portrait") return { ok: true, status: 200, json: async () => ({ url: "https://x/m2.png", remaining: 3 }) };
+      return { ok: true, json: async () => ({ ...base, memberName: "Tony Soprano" }) };
+    }));
+    render(<PfpComposer memberId="42" />);
+    const box = await screen.findByTestId("pfp-redraw");
+    fireEvent.click(box.querySelector("button")!);
+    await waitFor(() => expect(screen.getByText("3 left today.")).toBeTruthy());
+    const post = calls.find(([u]) => u === "/api/mafia-portrait")!;
+    expect(JSON.parse(String(post[1]?.body))).toEqual({ name: "Tony Soprano", variant: 1, redraw: true });
+  });
+
   it("shows the locked state with progress and a missions link below the level", async () => {
     mockState({ access: { allowed: false, minLevel: 2, completed: 1 } });
     render(<PfpComposer memberId="42" />);
