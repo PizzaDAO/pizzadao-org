@@ -32,10 +32,10 @@ import { extractSpeech, mapChunkResult, MAX_CHUNK_MS, planChunks, renderChunkWav
 import { buildTranscriptText, formatClock, isFallbackWorthy, summaryFallbackModel, summaryModel, summarySchema } from './summarize'
 import { cleanSegments, mergeSpeakerTurns, transcribeAudio, transcribeLanguage, transcriptionPrompt, type Utterance, type WhisperResult } from './transcribe'
 import { isBotName, actionRulesConfigFrom } from './action-rules'
-import { chatItemText, cleanItemText, cleanOwner, formatConfirmation, isSameItem, liveConfigFrom, normKey, type LiveConfig, type LiveRequest } from './live-items'
+import { CREDITED_SPEECH, SPAN_SLACK_MS, liveCredit, chatItemText, cleanItemText, cleanOwner, formatConfirmation, isSameItem, liveConfigFrom, normKey, type LiveConfig, type LiveRequest } from './live-items'
 
 export interface LiveCandidate {
-  source: 'speech' | 'chat'
+  source: 'speech' | 'speech-by' | 'chat'
   text: string
   owner: string | null
   speakerIds: string[]
@@ -150,7 +150,7 @@ export async function recordAndConfirm(sessionId: string, candidates: LiveCandid
     known.push(text)
     if (post) {
       posted++
-      toPost.push({ text, owner, suggestedById: c.speakerIds.length === 1 ? c.speakerIds[0] : null })
+      toPost.push({ text, owner, suggestedById: liveCredit(c) })
     }
   }
   const msg = formatConfirmation(toPost, cfg.note)
@@ -304,14 +304,18 @@ async function detectFromSpeech(req: LiveRequest, cfg: LiveConfig, settings: Set
     // The span it came from: the speaker's lines in the new part (else in the window). With no known
     // speaker, the whole new part tied to everyone in it, so hiding any of them drops the item.
     const own = said ? (fresh.some((l) => l.discordId === said) ? fresh : lines).filter((l) => l.discordId === said) : fresh
+    const startMs = Math.min(...own.map((l) => l.startMs))
+    const endMs = Math.max(...own.map((l) => l.endMs))
+    // Stricter rules: everyone who spoke in the span stays on the item (credited person first), so hiding any of them removes it.
+    const others = cfg.rules && said ? [...new Set(lines.filter((l) => l.discordId !== said && l.startMs <= endMs + SPAN_SLACK_MS && l.endMs >= startMs - SPAN_SLACK_MS).map((l) => l.discordId))] : []
     return {
-      source: 'speech' as const,
+      source: others.length ? CREDITED_SPEECH : ('speech' as const),
       text: it.text,
       owner: it.owner,
-      speakerIds: said ? [said] : [...new Set(fresh.map((l) => l.discordId))],
+      speakerIds: said ? [said, ...others] : [...new Set(fresh.map((l) => l.discordId))],
       messageId: null,
-      startMs: Math.min(...own.map((l) => l.startMs)),
-      endMs: Math.max(...own.map((l) => l.endMs)),
+      startMs,
+      endMs,
     }
   })
 }

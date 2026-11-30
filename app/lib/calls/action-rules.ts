@@ -49,11 +49,20 @@ export function actionRulesConfigFrom(settings: Settings | undefined, env: Recor
 
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
 
-/** Is this display name one of the bots? Emoji and punctuation are ignored ("Metalhead 🔴 REC" is the bot too). */
+/** Status words a recorder bot may append to its display name ("Metalhead 🔴 REC"). */
+const BOT_STATUS_WORDS = new Set(['rec', 'recording', 'live', 'bot'])
+
+/**
+ * Is this display name one of the bots? The whole name must match after normalizing (case, emoji and
+ * punctuation ignored, a trailing status word like REC allowed); a person whose name merely contains a
+ * bot's name ("Metalhead Mike") is not the bot.
+ */
 export function isBotName(name: string | null | undefined, botNames: readonly string[]): boolean {
   if (!name || botNames.length === 0) return false
-  const n = norm(name.replace(/[^\p{L}\p{N}\s]/gu, ' '))
-  return botNames.some((b) => n === b || n.split(' ').includes(b))
+  const words = norm(name.replace(/[^\p{L}\p{N}\s]/gu, ' ')).split(' ').filter(Boolean)
+  while (words.length > 1 && BOT_STATUS_WORDS.has(words[words.length - 1])) words.pop()
+  const n = words.join(' ')
+  return botNames.some((b) => n === b)
 }
 
 /** Does a chat/speech line talk to a bot ("@Metalhead ...", "Metalhead, please ...")? */
@@ -113,7 +122,7 @@ export function actionRulesPrompt(botNames: readonly string[]): string {
   const bots = botNames.length ? botNames.join(', ') : 'the bot'
   return [
     'Action item rules:',
-    '- Be thorough: when someone walks through a list (a checklist, an agenda, a document review), write one item for the list and name each concrete change in it. Never squash a list into one sentence.',
+    '- Each item text is one short line of plain text. When someone walks through a list (a checklist, an agenda, a document review), write one item for the list as a whole; do not make one item per step and do not put the steps into the text.',
     `- owner is only a person on the call who took it on or was directly asked. ${bots} is a bot, never an owner: a request to the bot, or "should do X" said about the bot, has owner null.`,
     '- suggestedBy is whoever first raised the need or the idea, including someone who only typed in the chat. It is not the person who talked the most. If one person raised the need and another proposed the solution, name the first.',
     '- Lines marked (chat, to the bot) are requests from their author.',

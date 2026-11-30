@@ -358,15 +358,11 @@ export async function generateAndStoreSummaryResult(id: string, opts: SummaryOpt
   // Claim an attempt BEFORE the model call: if the function is killed mid-call, the attempt is still counted and the sweep cannot loop forever.
   await prisma.callRecording.updateMany({ where: { id, summary: null, summaryEditedAt: null }, data: { summaryAttempts: { increment: 1 } } }).catch(() => {})
   try {
-    const budgetMs = opts.budgetMs ?? DEFAULT_SUMMARY_BUDGET_MS
-    const began = Date.now()
-    const out = await generateCallSummary(segments, buildSpeakerNames(rec.speakers, segments), undefined, { budgetMs, language: rec.transcriptLanguage })
-    // calls.actionExtractEnabled: the two-pass extraction replaces the summary's items; any failure keeps them.
-    const extracted = await extractV2Items(rec, segments, budgetMs - (Date.now() - began))
+    const out = await generateCallSummary(segments, buildSpeakerNames(rec.speakers, segments), undefined, { budgetMs: opts.budgetMs ?? DEFAULT_SUMMARY_BUDGET_MS, language: rec.transcriptLanguage })
     const data = {
       title: out.title,
       summary: out.summary,
-      actionItems: assignActionKeys(rec.actionItems, carryDone(rec.actionItems, extracted ?? (await withLiveItems(out.actionItems, rec.sessionId, segments, rec.redactedSpeakerIds, buildSpeakerNames(rec.speakers, segments))))) as unknown as Prisma.InputJsonValue,
+      actionItems: assignActionKeys(rec.actionItems, carryDone(rec.actionItems, await withLiveItems(out.actionItems, rec.sessionId, segments, rec.redactedSpeakerIds, buildSpeakerNames(rec.speakers, segments)))) as unknown as Prisma.InputJsonValue,
       chapters: out.chapters as unknown as Prisma.InputJsonValue,
       status: 'IN_REVIEW' as const,
       publishedAt: null,
@@ -423,14 +419,14 @@ export async function extractV2Items(
       return null
     }
     const names = buildSpeakerNames(rec.speakers, segments)
-    let live: Array<{ text: string; owner: string | null; speakerIds: string[] }> = []
+    let live: Array<{ text: string; owner: string | null; source: string; speakerIds: string[] }> = []
     if (rec.sessionId) {
       const rows = await prisma.callLiveItem.findMany({
         where: { sessionId: rec.sessionId },
         orderBy: { createdAt: 'asc' },
         select: { text: true, owner: true, source: true, speakerIds: true, messageId: true, startMs: true, endMs: true },
       })
-      live = visibleLiveItems(rows, segments, rec.redactedSpeakerIds).map((l) => ({ text: l.text, owner: l.owner, speakerIds: l.speakerIds }))
+      live = visibleLiveItems(rows, segments, rec.redactedSpeakerIds).map((l) => ({ text: l.text, owner: l.owner, source: l.source, speakerIds: l.speakerIds }))
     }
     const budget = Math.min(DEFAULT_EXTRACT_BUDGET_MS, leftMs)
     const deadline = Date.now() + budget
@@ -444,6 +440,47 @@ export async function extractV2Items(
   } catch (err) {
     console.warn('[calls/actions] v2 failed:', err instanceof Error ? err.message : err)
     return null
+  }
+}
+
+/** A separate step after the summary (and after follow-ups and task proposals on ingest): the two-pass items get their own time. */
+export const EXTRACT_STEP_MAX_MS = 120_000
+export type ExtractStepResult = 'off' | 'written' | 'kept' | 'skipped'
+
+/**
+ * Runs the two-pass extraction (`calls.actionExtractEnabled`) for a call that already has a stored summary
+ * and writes only its action items. Never throws. The summary, title and chapters are not touched, and
+ * nothing is written when the call is rejected, published, edited by a reviewer, or its summary was
+ * regenerated meanwhile (the write is guarded on `summaryGeneratedAt`). `budgetMs` is what the caller has
+ * left; the step takes at most 120 s and is skipped with under 30 s.
+ */
+export async function extractActionItemsForRecording(id: string, opts: { budgetMs: number }): Promise<ExtractStepResult> {
+  try {
+    const settings = await loadSettings()
+    if (!actionRulesConfigFrom(settings).v2) return 'off'
+    if (opts.budgetMs < MIN_EXTRACT_MS) {
+      console.warn('[calls/actions] v2 skipped: not enough time left')
+      return 'skipped'
+    }
+    const rec = await prisma.callRecording.findUnique({
+      where: { id },
+      select: { id: true, sessionId: true, status: true, actionItems: true, transcript: true, transcriptLanguage: true, redactedSpeakerIds: true, redactedSegmentIds: true, summary: true, summaryEditedAt: true, summaryGeneratedAt: true, speakers: { select: { discordId: true, displayName: true } } },
+    })
+    if (!rec || !rec.summary || rec.summaryEditedAt || rec.status === 'REJECTED' || rec.status === 'PUBLISHED') return 'skipped'
+    const segments = visibleSegments(rec.transcript, rec.redactedSpeakerIds, rec.redactedSegmentIds)
+    if (segments.length === 0) return 'skipped'
+    const items = await extractV2Items(rec, segments, Math.min(opts.budgetMs, EXTRACT_STEP_MAX_MS))
+    if (!items) return 'kept'
+    const res = await prisma.callRecording.updateMany({
+      where: { id, summaryEditedAt: null, summaryGeneratedAt: rec.summaryGeneratedAt, status: { notIn: ['REJECTED', 'PUBLISHED'] } },
+      data: { actionItems: assignActionKeys(rec.actionItems, carryDone(rec.actionItems, items)) as unknown as Prisma.InputJsonValue },
+    })
+    if (res.count !== 1) return 'skipped'
+    queueCallReviewCardSync(id)
+    return 'written'
+  } catch (err) {
+    console.warn('[calls/actions] v2 step failed:', err instanceof Error ? err.message : err)
+    return 'kept'
   }
 }
 
@@ -537,6 +574,28 @@ export async function unpublishRecording(id: string, reviewerDiscordId: string, 
   return 'ok'
 }
 
+const EXTRA_FIELDS = ['details', 'atMs', 'kind', 'confidence'] as const
+
+/**
+ * Items that kept their key (matched by key, not by text, so a reworded item counts) also keep the stored
+ * steps, time, kind and confidence when the edit does not set them. An explicit empty `details` list is the
+ * reviewer removing every step: it is dropped, not restored.
+ */
+export function keepItemExtras<T extends { key: string }>(prev: unknown, next: T[]): T[] {
+  const before = new Map<string, Record<string, unknown>>()
+  for (const p of Array.isArray(prev) ? prev : []) {
+    const o = p as { key?: unknown }
+    if (typeof o?.key === 'string') before.set(o.key, p as Record<string, unknown>)
+  }
+  return next.map((n) => {
+    const old = before.get(n.key)
+    const out: Record<string, unknown> = { ...n }
+    for (const f of EXTRA_FIELDS) if (out[f] === undefined && old?.[f] !== undefined) out[f] = old[f]
+    if (Array.isArray(out.details) && out.details.length === 0) delete out.details
+    return out as T
+  })
+}
+
 export interface RecordingTextEdit {
   title?: string | null
   summary?: string | null
@@ -577,15 +636,17 @@ async function updateRecordingTextIn(db: typeof prisma, id: string, edit: Record
   const stripDone = (v: unknown) => (Array.isArray(v) ? v.map((x) => { if (!x || typeof x !== 'object') return x; const { done: _d, evidence: _e, key: _k, ...rest } = x as Record<string, unknown>; return rest }) : v)
   const statusOf = (v: unknown) => (Array.isArray(v) ? v.map((x) => { const o = (x && typeof x === 'object' ? x : {}) as { done?: unknown; evidence?: unknown }; return [o.done === true, readEvidence(o.evidence).map((e) => e.url)] }) : v)
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+  // The server decides the keys (a key from the client is kept only when this call already had it), and an item that
+  // keeps its key keeps the fields the editor cannot show (steps, time, kind, confidence) unless the edit sets them.
+  const nextItems = edit.actionItems !== undefined ? keepItemExtras(rec.actionItems, assignActionKeys(rec.actionItems, edit.actionItems)) : undefined
   const textChanged =
     (edit.summary !== undefined && !same(rec.summary, edit.summary)) ||
-    (edit.actionItems !== undefined && !same(stripDone(rec.actionItems ?? []), stripDone(edit.actionItems))) ||
+    (nextItems !== undefined && !same(stripDone(rec.actionItems ?? []), stripDone(nextItems))) ||
     (edit.chapters !== undefined && !same(rec.chapters ?? [], edit.chapters))
   if (textChanged) data.summaryEditedAt = new Date()
   if (edit.title !== undefined) data.title = edit.title
   if (edit.summary !== undefined) data.summary = edit.summary
-  // The server decides the keys: a key from the client is kept only when this call already had it.
-  if (edit.actionItems !== undefined) data.actionItems = assignActionKeys(rec.actionItems, edit.actionItems) as unknown as Prisma.InputJsonValue
+  if (nextItems !== undefined) data.actionItems = nextItems as unknown as Prisma.InputJsonValue
   if (edit.chapters !== undefined) data.chapters = edit.chapters as unknown as Prisma.InputJsonValue
   if (Object.keys(data).length === 0) return { result: 'ok', refresh: false }
   await db.callRecording.update({ where: { id }, data })

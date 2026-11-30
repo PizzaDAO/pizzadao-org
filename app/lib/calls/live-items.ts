@@ -200,6 +200,15 @@ export function formatConfirmation(items: ReadonlyArray<{ text: string; owner: s
   return tail ? `${head}\n-# ${tail}` : head
 }
 
+/** Spoken item whose first speaker id is the person it is credited to; the others spoke in its span (calls.actionItemsRulesEnabled). */
+export const CREDITED_SPEECH = 'speech-by'
+
+/** Who a live item is credited to: its one speaker, or (credited speech) the first of several; null when unclear. */
+export function liveCredit(it: { source: string; speakerIds: readonly string[] }): string | null {
+  if (it.speakerIds.length === 1) return it.speakerIds[0]
+  return it.source === CREDITED_SPEECH ? (it.speakerIds[0] ?? null) : null
+}
+
 export interface StoredLiveItem {
   text: string
   owner: string | null
@@ -255,7 +264,8 @@ export function mergeLiveActionItems(
     if (out.length >= max) break
     if (out.some((o) => isSameItem(o.text, it.text))) continue
     // Only a single known speaker is credited; several (the speaker was unclear) leave it empty.
-    const by = it.speakerIds.length === 1 ? cleanSuggestedBy(names[it.speakerIds[0]] ?? null) : null
+    const who = liveCredit(it)
+    const by = who ? cleanSuggestedBy(names[who] ?? null) : null
     out.push({ text: it.text, owner: it.owner, ...(by ? { suggestedBy: by } : {}) })
   }
   return out

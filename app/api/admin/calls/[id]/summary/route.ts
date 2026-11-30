@@ -17,11 +17,12 @@ const MAX_DETAIL_CHARS = 200
 
 /** Optional v2 fields (action-extract.ts): kept when well-formed, dropped otherwise. details are capped at 20 x 200 characters. */
 function v2Fields(r: { details?: unknown; atMs?: unknown; kind?: unknown; confidence?: unknown }) {
+  // An array (even an empty one) is the reviewer's own list of steps; absent means "not touched" (the server keeps the stored steps by key).
   const details = Array.isArray(r.details)
     ? r.details.filter((d): d is string => typeof d === 'string').map((d) => d.replace(/\s+/g, ' ').trim().slice(0, MAX_DETAIL_CHARS)).filter(Boolean).slice(0, MAX_DETAILS)
-    : []
+    : undefined
   return {
-    ...(details.length ? { details } : {}),
+    ...(details ? { details } : {}),
     ...(typeof r.atMs === 'number' && Number.isFinite(r.atMs) && r.atMs >= 0 && r.atMs <= 86_400_000 ? { atMs: Math.round(r.atMs) } : {}),
     ...(r.kind === 'task' || r.kind === 'build' ? { kind: r.kind } : {}),
     ...(r.confidence === 'high' || r.confidence === 'medium' || r.confidence === 'low' ? { confidence: r.confidence } : {}),

@@ -1,7 +1,7 @@
 import { after, NextResponse } from 'next/server'
 import { isRecorderAuthorized } from '@/app/lib/calls/recorder-auth'
 import { parseIngestPayload } from '@/app/lib/calls/ingest-schema'
-import { generateAndStoreSummary, ingestRecording } from '@/app/lib/calls/recordings'
+import { extractActionItemsForRecording, generateAndStoreSummary, ingestRecording } from '@/app/lib/calls/recordings'
 import { recordAttendanceOnIngest } from '@/app/lib/calls/attendance-from-recordings'
 import { transcribeRecording } from '@/app/lib/calls/transcribe'
 import { draftFollowUpsForRecording } from '@/app/lib/followups/draft'
@@ -39,12 +39,16 @@ export const POST = withErrorHandling(async (request: Request) => {
   // Transcription (which then summarizes) supersedes a chat-only summary.
   if (summarize && !transcribe) {
     after(async () => {
+      const began = Date.now()
       try {
         const ok = await generateAndStoreSummary(id, { onlyIfEmpty: true })
         // Follow-up drafts (drafts only, once per call; the followups cron retries if this misses).
         if (ok) await draftFollowUpsForRecording(id, { budgetMs: 90_000 })
         // Proposed crew task updates (off unless switched on for the crew; proposals only; the followups cron retries if this misses).
         if (ok) await proposeTasksForRecording(id, { budgetMs: 90_000 }).catch((e) => console.error('[calls/ingest] task proposals failed:', e instanceof Error ? e.message : e))
+        // Last, in its own step with whatever is left of the 300 s function (calls.actionExtractEnabled; off by default; never throws).
+        // The follow-up and proposal steps above keep their 90 s each.
+        if (ok) await extractActionItemsForRecording(id, { budgetMs: 285_000 - (Date.now() - began) })
       } catch (err) {
         console.error('[calls/ingest] summary failed:', err instanceof Error ? err.message : err)
       }

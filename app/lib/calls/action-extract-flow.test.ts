@@ -19,8 +19,9 @@ import { isDreadPizzaRoberts } from '@/app/lib/mission-review-access'
 import { PATCH as summaryPATCH } from '@/app/api/admin/calls/[id]/summary/route'
 import { candidatesSchema, mergedSchema } from './action-extract'
 import { generateCallSummary, buildTranscriptText } from './summarize'
-import { extractV2Items, generateAndStoreSummaryResult } from './recordings'
-import { attachKeys } from '@/app/admin/calls/ReviewActions'
+import { extractActionItemsForRecording, extractV2Items, generateAndStoreSummaryResult, keepItemExtras } from './recordings'
+import { liveCredit, mergeLiveActionItems, visibleLiveItems } from './live-items'
+import { attachKeys, removeStep, stepsByKey } from '@/app/admin/calls/ReviewActions'
 import type { TranscriptSegment } from './ingest-schema'
 
 const m = (f: unknown) => f as ReturnType<typeof vi.fn>
@@ -103,39 +104,93 @@ describe('extractV2Items', () => {
   })
 })
 
-describe('summary with v2', () => {
+describe('the summary step never runs v2', () => {
   const row = { id: 'rec1', sessionId: SESSION, status: 'PROCESSING', actionItems: null, transcript: segments, transcriptLanguage: 'en', redactedSpeakerIds: [], redactedSegmentIds: [], speakers: rec.speakers }
-  const stored = () => db.callRecording.updateMany.mock.calls.find((c) => 'title' in c[0].data)![0].data.actionItems
-
-  it('v2 items replace the summary items and the lexical live merge is skipped', async () => {
+  it('even with the switch on, the summary makes one model call and stores the summary items', async () => {
     m(loadSettings).mockResolvedValue(settingsWith(V2))
-    db.callRecording.findUnique.mockResolvedValue(row)
-    db.callRecording.updateMany.mockResolvedValue({ count: 1 })
-    db.callLiveItem.findMany.mockResolvedValue([{ text: 'Brand new live thing', owner: null, source: 'speech', speakerIds: [ANN], messageId: null, startMs: 66_000, endMs: 69_000 }])
-    answer()
-    expect(await generateAndStoreSummaryResult('rec1')).toBe('ok')
-    expect(stored()).toEqual([{ text: 'Test the signup form', owner: 'Bob', suggestedBy: 'Ann', details: ['check the email field'], kind: 'task', confidence: 'high', key: expect.any(String) }])
-  })
-
-  it('a v2 failure keeps the summary items (and the live merge), and sets no error', async () => {
-    m(loadSettings).mockResolvedValue(settingsWith(V2))
-    db.callRecording.findUnique.mockResolvedValue(row)
-    db.callRecording.updateMany.mockResolvedValue({ count: 1 })
-    db.callLiveItem.findMany.mockResolvedValue([])
-    answer({ failV2: true })
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await generateAndStoreSummaryResult('rec1')).toBe('ok')
-    expect(stored()).toEqual([{ text: 'Old summary item', owner: null, suggestedBy: null, key: expect.any(String) }])
-    expect(db.callRecording.updateMany.mock.calls.some((c) => c[0].data.summaryError && c[0].data.summaryError !== null)).toBe(false)
-  })
-
-  it('with the setting off the stored items are the summary items, exactly as before', async () => {
     db.callRecording.findUnique.mockResolvedValue({ ...row, sessionId: null })
     db.callRecording.updateMany.mockResolvedValue({ count: 1 })
     answer()
     expect(await generateAndStoreSummaryResult('rec1')).toBe('ok')
-    expect(stored()).toEqual([{ text: 'Old summary item', owner: null, suggestedBy: null, key: expect.any(String) }])
     expect(generateText).toHaveBeenCalledTimes(1)
+    const data = db.callRecording.updateMany.mock.calls.find((c) => 'title' in c[0].data)![0].data
+    expect(data.actionItems).toEqual([{ text: 'Old summary item', owner: null, suggestedBy: null, key: expect.any(String) }])
+  })
+})
+
+describe('the separate v2 step (extractActionItemsForRecording)', () => {
+  const stored = { id: 'rec1', sessionId: SESSION, status: 'IN_REVIEW', actionItems: [{ text: 'Old summary item', owner: null, key: 'aaaaaaaa' }], transcript: segments, transcriptLanguage: 'en', redactedSpeakerIds: [], redactedSegmentIds: [], summary: 'S', summaryEditedAt: null, summaryGeneratedAt: new Date(1000), speakers: rec.speakers }
+  const written = () => db.callRecording.updateMany.mock.calls.map((c) => c[0])
+
+  it('is off by default: no read, no model call', async () => {
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('off')
+    expect(db.callRecording.findUnique).not.toHaveBeenCalled()
+    expect(generateText).not.toHaveBeenCalled()
+  })
+
+  it('writes only the action items, guarded on the summary it read', async () => {
+    m(loadSettings).mockResolvedValue(settingsWith(V2))
+    db.callRecording.findUnique.mockResolvedValue(stored)
+    db.callRecording.updateMany.mockResolvedValue({ count: 1 })
+    db.callLiveItem.findMany.mockResolvedValue([])
+    answer()
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('written')
+    const w = written()[0]
+    expect(Object.keys(w.data)).toEqual(['actionItems'])
+    expect(w.where).toEqual({ id: 'rec1', summaryEditedAt: null, summaryGeneratedAt: new Date(1000), status: { notIn: ['REJECTED', 'PUBLISHED'] } })
+    expect(w.data.actionItems[0]).toMatchObject({ text: 'Test the signup form', owner: 'Bob', details: ['check the email field'], key: expect.any(String) })
+  })
+
+  it.each([
+    ['a reviewer edited the summary', { summaryEditedAt: new Date() }],
+    ['the call is published', { status: 'PUBLISHED' }],
+    ['the call is rejected', { status: 'REJECTED' }],
+    ['there is no summary yet', { summary: null }],
+  ])('does nothing when %s', async (_n, over) => {
+    m(loadSettings).mockResolvedValue(settingsWith(V2))
+    db.callRecording.findUnique.mockResolvedValue({ ...stored, ...over })
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('skipped')
+    expect(generateText).not.toHaveBeenCalled()
+    expect(db.callRecording.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('a guarded write that matches nothing (summary regenerated meanwhile) is a skip', async () => {
+    m(loadSettings).mockResolvedValue(settingsWith(V2))
+    db.callRecording.findUnique.mockResolvedValue(stored)
+    db.callRecording.updateMany.mockResolvedValue({ count: 0 })
+    db.callLiveItem.findMany.mockResolvedValue([])
+    answer()
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('skipped')
+  })
+
+  it('keeps the stored items when the model fails (no write, no throw), and skips with too little time', async () => {
+    m(loadSettings).mockResolvedValue(settingsWith(V2))
+    db.callRecording.findUnique.mockResolvedValue(stored)
+    db.callLiveItem.findMany.mockResolvedValue([])
+    answer({ failV2: true })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 200_000 })).toBe('kept')
+    expect(db.callRecording.updateMany).not.toHaveBeenCalled()
+    expect(await extractActionItemsForRecording('rec1', { budgetMs: 10_000 })).toBe('skipped')
+  })
+})
+
+describe('live items of the stricter rules keep everyone in the span', () => {
+  const lines: TranscriptSegment[] = [
+    { discordId: ANN, startMs: 1000, endMs: 4000, text: 'We should order stickers' },
+    { discordId: BOB, startMs: 2000, endMs: 5000, text: 'We should order stickers' },
+  ]
+  const item = { text: 'Order stickers', owner: null, source: 'speech-by', speakerIds: [ANN, BOB], messageId: null, startMs: 1500, endMs: 4500 }
+
+  it('is credited to the first person, and hiding either person removes it', () => {
+    expect(liveCredit(item)).toBe(ANN)
+    expect(visibleLiveItems([item], lines, [])).toHaveLength(1)
+    expect(visibleLiveItems([item], lines, [ANN])).toHaveLength(0)
+    expect(visibleLiveItems([item], lines, [BOB])).toHaveLength(0)
+    expect(mergeLiveActionItems([], [item], lines, [], 30, { [ANN]: 'Ann', [BOB]: 'Bob' })[0].suggestedBy).toBe('Ann')
+  })
+  it('several speakers on a plain speech item stay uncredited (unclear)', () => {
+    expect(liveCredit({ source: 'speech', speakerIds: [ANN, BOB] })).toBeNull()
   })
 })
 
@@ -162,6 +217,37 @@ describe('reviewer edits keep the v2 fields', () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ text: `Item ${i}` }))
     expect((await patch({ actionItems: many(40) })).status).toBe(200)
     expect((await patch({ actionItems: many(41) })).status).toBe(400)
+  })
+
+  const prevItems = [{ text: 'Launch checklist', owner: 'Ann', key: 'aaaaaaaa', details: ['one', 'two', 'three'], atMs: 5000, kind: 'build', confidence: 'medium' }]
+
+  it('a reworded item keeps its steps, time, kind and confidence because its key survives (matched by key, not text)', async () => {
+    db.callRecording.findUnique.mockResolvedValue({ id: 'rec1', status: 'IN_REVIEW', actionItems: prevItems })
+    expect((await patch({ actionItems: [{ text: 'Launch the checklist', owner: 'Ann' }] })).status).toBe(200)
+    const out = db.callRecording.update.mock.calls[0][0].data.actionItems
+    expect(out[0]).toMatchObject({ key: 'aaaaaaaa', text: 'Launch the checklist', details: ['one', 'two', 'three'], atMs: 5000, kind: 'build', confidence: 'medium' })
+  })
+
+  it('removing one step keeps the others; an empty list removes all of them', async () => {
+    db.callRecording.findUnique.mockResolvedValue({ id: 'rec1', status: 'IN_REVIEW', actionItems: prevItems })
+    await patch({ actionItems: [{ text: 'Launch checklist', owner: 'Ann', key: 'aaaaaaaa', details: ['one', 'three'] }] })
+    expect(db.callRecording.update.mock.calls[0][0].data.actionItems[0].details).toEqual(['one', 'three'])
+    await patch({ actionItems: [{ text: 'Launch checklist', owner: 'Ann', key: 'aaaaaaaa', details: [] }] })
+    expect(db.callRecording.update.mock.calls[1][0].data.actionItems[0]).not.toHaveProperty('details')
+  })
+
+  it('an item with a new key gets nothing inherited, and keepItemExtras leaves other fields alone', () => {
+    expect(keepItemExtras(prevItems, [{ key: 'bbbbbbbb', text: 'New' }])).toEqual([{ key: 'bbbbbbbb', text: 'New' }])
+    expect(keepItemExtras(null, [{ key: 'bbbbbbbb', text: 'New' }])).toEqual([{ key: 'bbbbbbbb', text: 'New' }])
+  })
+
+  it('the editor removes one step from the list it sends, keeping the item and its other steps', () => {
+    const loaded = [{ text: 'Launch checklist', key: 'aaaaaaaa', details: ['one', 'two', 'three'] }]
+    const steps = removeStep(stepsByKey(loaded), 'aaaaaaaa', 1)
+    expect(steps).toEqual({ aaaaaaaa: ['one', 'three'] })
+    expect(attachKeys([{ text: 'Launch checklist' }], loaded, steps)[0].details).toEqual(['one', 'three'])
+    // removing the last one sends an empty list, which tells the server it was on purpose
+    expect(attachKeys([{ text: 'Launch checklist' }], loaded, removeStep({ aaaaaaaa: ['one'] }, 'aaaaaaaa', 0))[0].details).toEqual([])
   })
 
   it('the editor puts details back on the item with the same key', () => {
