@@ -1750,7 +1750,7 @@ model CallLivePoll {
   pushedIndex      Int? // the option last queued on pizza-radio
   closesAt         DateTime? // votes are refused after this
   winnerIndex      Int?
-  outcome          String? // won | tie | no-votes | not-played | cancelled
+  outcome          String? // won | tie | no-votes | not-played | cancelled | unknown
   discordChannelId String?
   discordMessageId String?
 

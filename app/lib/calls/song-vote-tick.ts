@@ -6,17 +6,26 @@ import { defaultDeps, songVoteTick, type SongVoteDeps } from './song-vote'
 
 const waiting = new Set<string>()
 
+/** The heartbeat route's maxDuration (seconds) and the time kept back for the second tick. */
+export const ROUTE_MAX_SECONDS = 60
+const SECOND_TICK_RESERVE_MS = 12_000
+
 export async function songVoteTickWithRetick(
   sessionId: string,
   deps: SongVoteDeps = defaultDeps(),
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now: () => number = Date.now,
 ): Promise<void> {
   try {
+    const startedAt = now()
     const first = await songVoteTick(sessionId, deps)
     if (first.reTickInMs === undefined || waiting.has(sessionId)) return
+    // Stay inside the route's duration: the wait plus the second tick must fit.
+    const wait = Math.min(first.reTickInMs, ROUTE_MAX_SECONDS * 1000 - (now() - startedAt) - SECOND_TICK_RESERVE_MS)
+    if (wait < 0) return
     waiting.add(sessionId)
     try {
-      await sleep(first.reTickInMs)
+      await sleep(wait)
       await songVoteTick(sessionId, deps)
     } finally {
       waiting.delete(sessionId)

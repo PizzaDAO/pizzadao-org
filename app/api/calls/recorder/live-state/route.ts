@@ -9,8 +9,8 @@ import { ValidationError } from '@/app/lib/errors/api-errors'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-// The song vote may wait for the end of a song (up to ~27 s) in after(), see song-vote-tick.ts.
-export const maxDuration = 30
+// The song vote may wait for the end of a song (up to ~27 s, capped to the duration) in after(), see song-vote-tick.ts.
+export const maxDuration = 60
 
 /**
  * POST /api/calls/recorder/live-state: the recorder's heartbeat for the live call view (who is in
@@ -34,7 +34,8 @@ export const POST = withErrorHandling(async (request: Request) => {
   // The "we're live" announcement and its reminder ride on the heartbeat (each is off unless switched on).
   if (out === 'ok') after(() => liveTickForSession(parsed.data.sessionId))
   // The house band song vote (calls.songVoteEnabled, off by default) rides on it too; it never throws.
-  if (out === 'ok') after(() => songVoteTickWithRetick(parsed.data.sessionId))
+  // At the end of the call it also stops the opening music (only with the vote on).
+  if (out === 'ok' || out === 'ended') after(() => songVoteTickWithRetick(parsed.data.sessionId))
   // The call welcome rides on the heartbeat answer: the recorder posts it in the voice channel chat (once per call, once the stream is live).
   const welcome = out === 'ok' ? await welcomeForSessionId(parsed.data.sessionId, { failed: parsed.data.welcomeFailed === true }) : null
   return NextResponse.json(welcome ? { welcome } : {}, { headers: { 'Cache-Control': 'no-store' } })

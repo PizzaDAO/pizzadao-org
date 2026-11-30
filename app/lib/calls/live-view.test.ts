@@ -258,7 +258,7 @@ describe('polling cost', () => {
     await view({ who: 'u3', now: NOW + 2000 })
     expect(prisma.callLiveItem.findMany).toHaveBeenCalledTimes(1)
     expect(prisma.callLiveQuestion.findMany).toHaveBeenCalledTimes(1)
-    expect(prisma.callLivePoll.findMany).toHaveBeenCalledTimes(1)
+    expect(prisma.callLivePoll.findMany).toHaveBeenCalledTimes(2) // host polls + song rounds, once for all viewers
     expect(prisma.attendanceSummary.findMany).toHaveBeenCalledTimes(1) // profile ids once for everyone
     expect(prisma.callLiveQuestionVote.findMany).toHaveBeenCalledTimes(3) // own votes, per viewer
     expect(vi.mocked(prisma.callLiveQuestionVote.findMany).mock.calls[2][0]).toMatchObject({ where: { voterId: 'u3' } })

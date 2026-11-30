@@ -341,12 +341,13 @@ export function clearQaCache(sessionId?: string): void {
 }
 
 async function buildShared(sessionId: string, filter: PostFilter): Promise<QaShared> {
-  const [qs, allPolls] = await Promise.all([
+  const [qs, generalPolls, songPolls] = await Promise.all([
     prisma.callLiveQuestion.findMany({ where: { sessionId }, orderBy: { createdAt: 'desc' }, take: MAX_QUESTIONS_SHOWN, include: { _count: { select: { votes: true } } } }),
-    prisma.callLivePoll.findMany({ where: { sessionId }, orderBy: { createdAt: 'asc' }, take: 60, include: { votes: { select: { optionIndex: true } } } }),
+    prisma.callLivePoll.findMany({ where: { sessionId, kind: 'general' }, orderBy: { createdAt: 'asc' }, take: 20, include: { votes: { select: { optionIndex: true } } } }),
+    // A call with endless music has a round per song: fetched on their own (newest first) so they never push out host polls.
+    prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song' }, orderBy: { createdAt: 'desc' }, take: MAX_SONG_ROUNDS_SHOWN, include: { votes: { select: { optionIndex: true } } } }),
   ])
-  // A call with endless music has a round per song: host polls as before, and only the latest few song rounds.
-  const polls = [...allPolls.filter((p) => p.kind !== 'song').slice(0, 20), ...allPolls.filter((p) => p.kind === 'song').slice(-MAX_SONG_ROUNDS_SHOWN)]
+  const polls = [...generalPolls, ...[...songPolls].reverse()]
   // A blocked term anywhere in what would be shown drops the whole question or poll.
   const questions: SharedQuestion[] = qs
     .filter((q) => !mentionsBlockedTerm(q.text, filter))

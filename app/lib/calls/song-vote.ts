@@ -52,11 +52,13 @@ export function leaderOf(counts: readonly [number, number], tieBreakIndex: numbe
   return tieBreakIndex === 1 ? 1 : 0
 }
 
-export type SongOutcome = 'won' | 'tie' | 'no-votes' | 'not-played' | 'cancelled'
+export type SongOutcome = 'won' | 'tie' | 'no-votes' | 'not-played' | 'cancelled' | 'unknown'
 
 /** What happened, from the counts and the track pizza-radio actually played (null: the round was cancelled). */
-export function decideOutcome(counts: readonly [number, number], songIds: readonly string[], playedId: string | null): { winnerIndex: number | null; outcome: SongOutcome } {
+export function decideOutcome(counts: readonly [number, number], songIds: readonly string[], playedId: string | null, skippedTracks = false): { winnerIndex: number | null; outcome: SongOutcome } {
   if (playedId === null) return { winnerIndex: null, outcome: 'cancelled' }
+  // More than one track went by (a missed tick, a manual skip): the current track says nothing about this round.
+  if (skippedTracks) return { winnerIndex: null, outcome: 'unknown' }
   const winnerIndex = songIds.indexOf(playedId)
   if (winnerIndex < 0) return { winnerIndex: null, outcome: 'not-played' }
   if (counts[0] + counts[1] === 0) return { winnerIndex, outcome: 'no-votes' }
@@ -161,6 +163,8 @@ interface RoundRow {
   showResults: boolean
   discordChannelId: string | null
   discordMessageId: string | null
+  openedAt: Date | null
+  closesAt: Date | null
 }
 
 const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -178,19 +182,26 @@ const titlesOf = (r: RoundRow): [string, string] => {
 /** Queue the current leader on pizza-radio (skipped when it is already the one queued). Never throws. */
 export async function pushLeader(pollId: string, deps: SongVoteDeps = defaultDeps()): Promise<'ok' | 'same' | 'stale' | 'not-playing' | 'failed' | 'closed'> {
   try {
-    const r = await prisma.callLivePoll.findFirst({
-      where: { id: pollId, kind: 'song' },
-      select: { id: true, status: true, songIds: true, trackSeq: true, tieBreakIndex: true, pushedIndex: true, sessionId: true },
-    })
-    if (!r || r.status !== 'open' || r.trackSeq === null) return 'closed'
-    const ids = asStrings(r.songIds)
-    const leader = leaderOf(await countsOf(pollId), r.tieBreakIndex ?? 0)
-    if (r.pushedIndex === leader) return 'same'
-    const session = await prisma.callLiveSession.findUnique({ where: { sessionId: r.sessionId }, select: { channelId: true } })
-    if (!session?.channelId || !ids[leader]) return 'failed'
-    const res = await deps.radio.queueNext({ channelId: session.channelId, id: ids[leader], trackSeq: r.trackSeq })
-    if (res === 'ok') await prisma.callLivePoll.update({ where: { id: pollId }, data: { pushedIndex: leader } })
-    return res
+    // Read, queue and write under one lock per round, so two votes cannot cross their pushes.
+    return await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`song-push:${pollId}`}))`
+        const r = await tx.callLivePoll.findFirst({
+          where: { id: pollId, kind: 'song' },
+          select: { id: true, status: true, songIds: true, trackSeq: true, tieBreakIndex: true, pushedIndex: true, sessionId: true },
+        })
+        if (!r || r.status !== 'open' || r.trackSeq === null) return 'closed' as const
+        const ids = asStrings(r.songIds)
+        const leader = leaderOf(await countsOf(pollId), r.tieBreakIndex ?? 0)
+        if (r.pushedIndex === leader) return 'same' as const
+        const session = await tx.callLiveSession.findUnique({ where: { sessionId: r.sessionId }, select: { channelId: true } })
+        if (!session?.channelId || !ids[leader]) return 'failed' as const
+        const res = await deps.radio.queueNext({ channelId: session.channelId, id: ids[leader], trackSeq: r.trackSeq })
+        if (res === 'ok') await tx.callLivePoll.update({ where: { id: pollId }, data: { pushedIndex: leader } })
+        return res
+      },
+      { timeout: 20_000 },
+    )
   } catch (err) {
     console.warn('[song-vote] push failed:', err instanceof Error ? err.message : err)
     return 'failed'
@@ -208,7 +219,7 @@ export async function refreshVoteMessage(pollId: string, deps: SongVoteDeps = de
     if (lastRefresh.size > 100) lastRefresh.clear()
     const r = await prisma.callLivePoll.findFirst({
       where: { id: pollId, kind: 'song', status: 'open' },
-      select: { id: true, question: true, options: true, songIds: true, trackSeq: true, tieBreakIndex: true, pushedIndex: true, showResults: true, discordChannelId: true, discordMessageId: true },
+      select: { id: true, question: true, options: true, songIds: true, trackSeq: true, tieBreakIndex: true, pushedIndex: true, showResults: true, discordChannelId: true, discordMessageId: true, openedAt: true, closesAt: true },
     })
     if (!r?.showResults || !r.discordChannelId || !r.discordMessageId) return
     const view: RoundView = { id: r.id, question: r.question, titles: titlesOf(r), counts: await countsOf(pollId) }
@@ -233,10 +244,11 @@ export interface TickResult {
 }
 
 const ticking = new Set<string>()
+const openSelect = { id: true, question: true, options: true, songIds: true, trackSeq: true, tieBreakIndex: true, pushedIndex: true, showResults: true, discordChannelId: true, discordMessageId: true, openedAt: true, closesAt: true } as const
 
-async function closeRound(r: RoundRow, played: string | null, deps: SongVoteDeps): Promise<void> {
+async function closeRound(r: RoundRow, played: string | null, deps: SongVoteDeps, skippedTracks = false): Promise<void> {
   const counts = await countsOf(r.id)
-  const o = decideOutcome(counts, asStrings(r.songIds), played)
+  const o = decideOutcome(counts, asStrings(r.songIds), played, skippedTracks)
   const closed = await prisma.callLivePoll.updateMany({
     where: { id: r.id, status: 'open' },
     data: { status: 'closed', closedAt: new Date(deps.now()), winnerIndex: o.winnerIndex, outcome: o.outcome, showResults: true },
@@ -261,18 +273,28 @@ export async function songVoteTick(sessionId: string, deps: SongVoteDeps = defau
   }
 }
 
+/** A session that ended longer ago than this no longer stops the music (a late heartbeat must not stop a later call's band). */
+const END_STOP_WINDOW_MS = 10 * 60_000
+
 async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> {
   const settings = deps.settings ?? (await loadSettings())
   const on = resolveToggle('calls.songVoteEnabled', settings, deps.env) && deps.radio.live
   const session = on
     ? await prisma.callLiveSession.findUnique({ where: { sessionId }, select: { channelId: true, endedAt: true } })
     : null
-  const openSelect = { id: true, question: true, options: true, songIds: true, trackSeq: true, tieBreakIndex: true, pushedIndex: true, showResults: true, discordChannelId: true, discordMessageId: true } as const
   const open = (await prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song', status: 'open' }, select: openSelect, take: 5 })) as RoundRow[]
 
-  // Off, or the call is gone: close whatever is open and touch nothing else.
+  // Off, or the call is gone: close whatever is open.
   if (!on || !session || session.endedAt || !session.channelId) {
     for (const r of open) await closeRound(r, null, deps)
+    // The recording ended: the opening music must not play to an empty channel. Only with the vote on.
+    if (on && session?.endedAt && session.channelId && deps.now() - session.endedAt.getTime() <= END_STOP_WINDOW_MS) {
+      const status = await deps.radio.status()
+      if (status && status.channelId === session.channelId && status.kind === 'band' && status.band) {
+        const stopped = await deps.radio.stop({ channelId: session.channelId })
+        return { status: stopped ? 'stopped' : 'stop-failed' }
+      }
+    }
     return { status: on ? 'no-session' : 'off' }
   }
 
@@ -285,10 +307,16 @@ async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> 
     return { status: 'no-band' }
   }
 
+  const now = deps.now()
+  const trackStartedAt = now - band.elapsedMs - 5_000
   let current: RoundRow | null = null
   for (const r of open) {
-    if (r.trackSeq !== null && band.trackSeq > r.trackSeq) await closeRound(r, band.trackId, deps)
-    else current = current ?? r
+    if (r.trackSeq === null || band.trackSeq < r.trackSeq || (band.trackSeq === r.trackSeq && r.openedAt && r.openedAt.getTime() < trackStartedAt)) {
+      // The band restarted (its track counter went back): this round belongs to the old run.
+      await closeRound(r, null, deps)
+    } else if (band.trackSeq > r.trackSeq) {
+      await closeRound(r, band.trackId, deps, band.trackSeq > r.trackSeq + 1)
+    } else current = current ?? r
   }
 
   if (current) {
@@ -298,6 +326,12 @@ async function tick(sessionId: string, deps: SongVoteDeps): Promise<TickResult> 
     if (ids[leader] && band.queuedNext !== ids[leader] && current.trackSeq !== null) {
       const res = await deps.radio.queueNext({ channelId: session.channelId, id: ids[leader], trackSeq: current.trackSeq })
       if (res === 'ok') await prisma.callLivePoll.update({ where: { id: current.id }, data: { pushedIndex: leader } })
+    }
+    // The Discord post failed when the round opened: try again.
+    if (!current.discordMessageId) {
+      const view: RoundView = { id: current.id, question: current.question, titles: titlesOf(current), counts: current.showResults ? await countsOf(current.id) : null }
+      const messageId = await deps.post(session.channelId, openMessage(view, current.closesAt))
+      if (messageId) await prisma.callLivePoll.update({ where: { id: current.id }, data: { discordChannelId: session.channelId, discordMessageId: messageId } })
     }
     return { status: 'open', ...reTick(band) }
   }
@@ -316,7 +350,9 @@ async function maybeOpen(sessionId: string, channelId: string, band: BandSnapsho
   if (band.maxSongs !== null && band.played >= band.maxSongs) return 'last-song'
   const leadMs = settings.get('calls.songVoteCloseLeadSeconds') * 1000
   if (band.endsInMs !== null && band.endsInMs < leadMs + MIN_ROUND_MS) return 'too-late'
-  const last = await prisma.callLivePoll.findFirst({ where: { sessionId, kind: 'song', trackSeq: { gte: band.trackSeq } }, select: { id: true } })
+  // One round per track of the CURRENT band run (a restarted band counts tracks from 1 again).
+  const since = new Date(deps.now() - band.elapsedMs - 5_000)
+  const last = await prisma.callLivePoll.findFirst({ where: { sessionId, kind: 'song', trackSeq: band.trackSeq, openedAt: { gte: since } }, select: { id: true } })
   if (last) return 'already'
 
   const songs = await deps.radio.songs()
@@ -333,7 +369,7 @@ async function maybeOpen(sessionId: string, channelId: string, band: BandSnapsho
   // One round per track, even with overlapping ticks on different instances.
   const created = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`song-vote-open:${sessionId}`}))`
-    if (await tx.callLivePoll.findFirst({ where: { sessionId, kind: 'song', trackSeq: { gte: band.trackSeq } }, select: { id: true } })) return null
+    if (await tx.callLivePoll.findFirst({ where: { sessionId, kind: 'song', trackSeq: band.trackSeq, openedAt: { gte: since } }, select: { id: true } })) return null
     return tx.callLivePoll.create({
       data: {
         sessionId,

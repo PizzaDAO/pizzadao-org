@@ -54,6 +54,7 @@ interface Fake {
   status: RadioStatus | null
   queue: ReturnType<typeof vi.fn>
   post: ReturnType<typeof vi.fn>
+  stop: ReturnType<typeof vi.fn>
   edit: ReturnType<typeof vi.fn>
   clock: { t: number }
   setBand: (b: BandSnapshot | null, over?: Partial<RadioStatus>) => void
@@ -63,8 +64,9 @@ function fake(over: Partial<Record<SettingKey, unknown>> = { 'calls.songVoteEnab
   const f = { status: { channelId: 'chan1', kind: 'band', band: band() } as RadioStatus | null, clock: { t: 1_000_000 } } as Fake
   f.queue = vi.fn(async () => 'ok' as const)
   f.post = vi.fn(async () => '555555555555555555')
+  f.stop = vi.fn(async () => true)
   f.edit = vi.fn(async () => undefined)
-  const radio: BandRadio = { live: true, status: async () => f.status, songs: async () => SONGS, queueNext: f.queue as never }
+  const radio: BandRadio = { live: true, status: async () => f.status, songs: async () => SONGS, queueNext: f.queue as never, stop: f.stop as never }
   let n = 0
   f.deps = { radio, now: () => f.clock.t, rng: () => [0.0, 0.0, 0.0][n++ % 3] + 0.01 * (n % 2), env, settings: settingsWith(over), post: f.post as never, edit: f.edit as never }
   f.setBand = (b, o = {}) => {
@@ -153,7 +155,7 @@ describe('songVoteTick: off and harmless', () => {
   })
   it('toggle off: no radio or Discord calls, and an open round is cancelled', async () => {
     const f = fake({})
-    polls.push({ id: 'poll-open0001', sessionId: 's1', kind: 'song', status: 'open', options: ['A', 'B'], songIds: ['a', 'b'], trackSeq: 1, discordChannelId: 'chan1', discordMessageId: '123456', question: 'Next song?' })
+    polls.push({ id: 'poll-open0001', sessionId: 's1', kind: 'song', status: 'open', options: ['A', 'B'], songIds: ['a', 'b'], trackSeq: 1, openedAt: new Date(1_000_000), discordChannelId: 'chan1', discordMessageId: '123456', question: 'Next song?' })
     const radioStatus = vi.spyOn(f.deps.radio, 'status')
     expect((await songVoteTick('s1', f.deps)).status).toBe('off')
     expect(radioStatus).not.toHaveBeenCalled()
@@ -163,7 +165,7 @@ describe('songVoteTick: off and harmless', () => {
   })
   it('a preview with the env var on does not use the radio (no-op radio)', async () => {
     const f = fake({}, { VERCEL_ENV: 'preview', CALL_SONG_VOTE_ENABLED: '1' })
-    f.deps.radio = { live: false, status: async () => null, songs: async () => [], queueNext: async () => 'failed' }
+    f.deps.radio = { live: false, status: async () => null, songs: async () => [], queueNext: async () => 'failed', stop: async () => false }
     expect((await songVoteTick('s1', f.deps)).status).toBe('off')
     expect(f.post).not.toHaveBeenCalled()
   })
@@ -180,7 +182,7 @@ describe('songVoteTick: off and harmless', () => {
   })
   it('an unreachable radio leaves an open round alone', async () => {
     const f = fake()
-    polls.push({ id: 'poll-open0001', sessionId: 's1', kind: 'song', status: 'open', options: ['A', 'B'], songIds: ['a', 'b'], trackSeq: 1 })
+    polls.push({ id: 'poll-open0001', sessionId: 's1', kind: 'song', status: 'open', options: ['A', 'B'], songIds: ['a', 'b'], trackSeq: 1, openedAt: new Date(1_000_000) })
     f.status = null
     expect((await songVoteTick('s1', f.deps)).status).toBe('radio-unreachable')
     expect(polls[0].status).toBe('open')
@@ -335,6 +337,37 @@ describe('closing and votes', () => {
     expect(polls[0]).toMatchObject({ outcome: 'no-votes', winnerIndex: r.tieBreakIndex })
     expect(f.edit.mock.calls[0][2].content).toContain('No votes, picked at random')
   })
+  it('skipped tracks (a missed tick) record unknown instead of guessing from the wrong track', async () => {
+    const { f, r } = await opened()
+    f.setBand(band({ trackSeq: 3, trackId: r.songIds[0], played: 3 }))
+    await songVoteTick('s1', f.deps)
+    expect(polls[0]).toMatchObject({ status: 'closed', outcome: 'unknown', winnerIndex: null })
+    expect(decideOutcome([1, 0], r.songIds, r.songIds[0], true).outcome).toBe('unknown')
+  })
+  it('a restarted band (track counter back at 1) cancels the old round and opens a fresh one', async () => {
+    const f = fake()
+    f.setBand(band({ trackSeq: 4, trackId: 'one.mp3', playedIds: ['one.mp3'] }))
+    await songVoteTick('s1', f.deps)
+    expect(polls[0].trackSeq).toBe(4)
+    f.clock.t += 120_000
+    f.setBand(band({ trackSeq: 1, elapsedMs: 3_000 }))
+    await songVoteTick('s1', f.deps)
+    expect(polls[0]).toMatchObject({ status: 'closed', outcome: 'cancelled' })
+    expect(polls).toHaveLength(2)
+    expect(polls[1]).toMatchObject({ status: 'open', trackSeq: 1 })
+  })
+  it('re-posts the Discord message for an open round that has none', async () => {
+    const f = fake()
+    f.post.mockResolvedValueOnce(null)
+    await songVoteTick('s1', f.deps)
+    expect(polls[0].discordMessageId).toBeNull()
+    f.post.mockResolvedValue('777777777777777777')
+    await songVoteTick('s1', f.deps)
+    expect(polls[0].discordMessageId).toBe('777777777777777777')
+    expect(f.post).toHaveBeenCalledTimes(2)
+    await songVoteTick('s1', f.deps)
+    expect(f.post).toHaveBeenCalledTimes(2)
+  })
   it('a tie is recorded as a tie', async () => {
     const { f, r } = await opened()
     vote(r.id, 'u1', 0)
@@ -385,5 +418,76 @@ describe('messages', () => {
   })
   it('the closed edit drops the buttons', () => {
     expect(closedMessage(view, { winnerIndex: 0, outcome: 'won' }).components).toEqual([])
+  })
+})
+
+describe('the end of the call stops the music', () => {
+  it('stops the band, and closes an open round, when the session ended (vote on)', async () => {
+    const f = fake()
+    await songVoteTick('s1', f.deps)
+    session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 1_000), presence: [] }
+    expect((await songVoteTick('s1', f.deps)).status).toBe('stopped')
+    expect(f.stop).toHaveBeenCalledWith({ channelId: 'chan1' })
+    expect(polls[0]).toMatchObject({ status: 'closed', outcome: 'cancelled' })
+  })
+  it('does nothing to the radio when the vote is off, nothing plays, or it plays elsewhere', async () => {
+    session = { channelId: 'chan1', endedAt: new Date(999_000), presence: [] }
+    const off = fake({})
+    await songVoteTick('s1', off.deps)
+    expect(off.stop).not.toHaveBeenCalled()
+    const none = fake()
+    none.setBand(null)
+    await songVoteTick('s1', none.deps)
+    const other = fake()
+    other.setBand(band(), { channelId: 'other' })
+    await songVoteTick('s1', other.deps)
+    expect(none.stop).not.toHaveBeenCalled()
+    expect(other.stop).not.toHaveBeenCalled()
+  })
+  it('a long-ended session (a late heartbeat) never stops a later band; a failed stop is reported, not thrown', async () => {
+    const f = fake()
+    session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 11 * 60_000), presence: [] }
+    await songVoteTick('s1', f.deps)
+    expect(f.stop).not.toHaveBeenCalled()
+    session = { channelId: 'chan1', endedAt: new Date(f.clock.t - 1_000), presence: [] }
+    f.stop.mockResolvedValue(false)
+    expect((await songVoteTick('s1', f.deps)).status).toBe('stop-failed')
+  })
+})
+
+describe('re-tick budget', () => {
+  it('caps the wait to the route duration and skips the re-tick when no time is left', async () => {
+    const f = fake()
+    f.setBand(band({ endsInMs: 20_000 }))
+    const sleeps: number[] = []
+    let t = 0
+    await songVoteTickWithRetick('s1', f.deps, async (ms) => void sleeps.push(ms), () => (t += 0))
+    expect(sleeps).toEqual([22_000])
+    sleeps.length = 0
+    f.setBand(band({ endsInMs: 20_000, trackSeq: 9 }))
+    let calls = 0
+    // The first tick "took" 50 s: 60 - 50 - 12 < 0, so no second tick.
+    await songVoteTickWithRetick('s1', f.deps, async (ms) => void sleeps.push(ms), () => (calls++ === 0 ? 0 : 50_000))
+    expect(sleeps).toEqual([])
+    sleeps.length = 0
+    calls = 0
+    // 40 s used: the wait is cut to 60 - 40 - 12 = 8 s.
+    await songVoteTickWithRetick('s1', f.deps, async (ms) => void sleeps.push(ms), () => (calls++ === 0 ? 0 : 40_000))
+    expect(sleeps).toEqual([8_000])
+  })
+})
+
+describe('pushLeader locking', () => {
+  it('reads, queues and writes under a per-round advisory lock', async () => {
+    const f = fake()
+    await songVoteTick('s1', f.deps)
+    const r = polls[0]
+    vote(r.id, 'u1', r.tieBreakIndex === 0 ? 1 : 0)
+    vi.mocked(prisma.$executeRaw).mockClear()
+    vi.mocked(prisma.$transaction).mockClear()
+    await pushLeader(r.id, f.deps)
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0]).toBeLessThan(f.queue.mock.invocationCallOrder[f.queue.mock.invocationCallOrder.length - 1])
   })
 })

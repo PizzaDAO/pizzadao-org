@@ -49,6 +49,8 @@ export interface BandRadio {
   status(): Promise<RadioStatus | null>
   songs(): Promise<BandSong[]>
   queueNext(o: { channelId: string; id: string; trackSeq: number }): Promise<QueueResult>
+  /** Stop the music in this channel and leave it (POST /stop). True when pizza-radio answered ok. */
+  stop(o: { channelId: string }): Promise<boolean>
 }
 
 export const noopBandRadio: BandRadio = {
@@ -56,6 +58,7 @@ export const noopBandRadio: BandRadio = {
   status: async () => null,
   songs: async () => [],
   queueNext: async () => 'failed',
+  stop: async () => false,
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -123,6 +126,15 @@ export function pizzaRadioBand(env: Record<string, string | undefined> = process
       } catch (err) {
         console.warn('[song-vote] pizza-radio songs failed:', err instanceof Error ? err.message : err)
         return cache?.songs ?? []
+      }
+    },
+    async stop(o) {
+      try {
+        const res = await call('POST', '/stop', { channelId: o.channelId, leave: true })
+        return res.ok
+      } catch (err) {
+        console.warn('[song-vote] pizza-radio stop failed:', err instanceof Error ? err.message : err)
+        return false
       }
     },
     async queueNext(o) {
