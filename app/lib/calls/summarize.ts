@@ -6,10 +6,10 @@
 import { generateText, Output, type LanguageModel } from 'ai'
 import { createOpenAI } from '@ai-sdk/openai'
 import { z, ZodError } from 'zod'
-import { publicChatText } from './chat'
 import type { TranscriptSegment } from './ingest-schema'
 import { normalizeKeyterms } from './keyterms'
 import { importedSpeakerNumber } from './speaker-labels'
+import { actionRulesConfigFrom, actionRulesPrompt, applyRosterRules, markEcho, transcriptLine } from './action-rules'
 import { loadSettings, type Settings } from '@/app/lib/settings'
 import { storedOverride } from '@/app/lib/settings/numbers'
 
@@ -70,7 +70,8 @@ export function spellingsHint(terms: readonly string[]): string {
 export function summarySystemPrompt(settings?: Settings): string {
   const extra = settings ? String(settings.get('calls.summaryPromptExtra') ?? '').trim() : ''
   const terms = settings ? normalizeKeyterms(String(settings.get('calls.transcriptionTerms') ?? '').split('\n')) : []
-  return [SUMMARY_SYSTEM_PROMPT, spellingsHint(terms), extra].filter(Boolean).join('\n\n')
+  const rules = actionRulesConfigFrom(settings)
+  return [SUMMARY_SYSTEM_PROMPT, rules.rules ? actionRulesPrompt(rules.botNames) : '', spellingsHint(terms), extra].filter(Boolean).join('\n\n')
 }
 
 export function summaryFallbackModel(env: Record<string, string | undefined> = process.env): string {
@@ -116,10 +117,10 @@ export function formatClock(ms: number): string {
 }
 
 /** `[mm:ss] Name: text` per spoken turn and `[mm:ss] (chat) Name: text` per typed chat message, in time order. */
-export function buildTranscriptText(segments: TranscriptSegment[], names: Record<string, string>): string {
+export function buildTranscriptText(segments: TranscriptSegment[], names: Record<string, string>, botNames: readonly string[] = []): string {
   const text = [...segments]
     .sort((a, b) => a.startMs - b.startMs)
-    .map((s) => `[${formatClock(s.startMs)}] ${s.kind === 'chat' ? '(chat) ' : ''}${names[s.discordId] ?? 'Speaker'}: ${(s.kind === 'chat' ? publicChatText(s.text) : s.text).replace(/\s*\n\s*/g, ' ')}`)
+    .map((s) => transcriptLine(s, names[s.discordId] ?? 'Speaker', botNames, formatClock))
     .join('\n')
   return text.length > MAX_TRANSCRIPT_CHARS ? text.slice(0, MAX_TRANSCRIPT_CHARS) : text
 }
@@ -177,7 +178,8 @@ export async function generateCallSummary(
   const settings = await loadSettings()
   const modelId = model ?? summaryModel(process.env, settings)
   const system = summarySystemPrompt(settings)
-  const transcript = buildTranscriptText(segments, names)
+  const rules = actionRulesConfigFrom(settings)
+  const transcript = buildTranscriptText(rules.rules && rules.echo ? markEcho(segments) : segments, names, rules.rules ? rules.botNames : [])
   if (!transcript.trim()) throw new Error('Empty transcript')
   const deadline = Date.now() + (opts.budgetMs ?? DEFAULT_SUMMARY_BUDGET_MS)
   const run = async (m: LanguageModel, timeoutMs: number) => {
@@ -188,7 +190,9 @@ export async function generateCallSummary(
       prompt: `${opts.language ? `Call language: ${opts.language}\n\n` : ''}Transcript:\n\n${transcript}`,
       abortSignal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
     })
-    return sanitizeSummary(summarySchema.parse(output))
+    const clean = sanitizeSummary(summarySchema.parse(output))
+    // Phase 1 rules: owner and suggestedBy must be people on the call, never the bot.
+    return rules.rules ? { ...clean, actionItems: applyRosterRules(clean.actionItems, names, rules.botNames) } : clean
   }
   const total = deadline - Date.now()
   if (total < MIN_CALL_MS) throw new Error('not enough time left for a summary')

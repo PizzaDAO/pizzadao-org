@@ -22,6 +22,8 @@ export async function generateStructured<S extends z.ZodType>(o: {
   model: string
   label: string
   budgetMs?: number
+  /** Optional images sent with the prompt (a vision call). */
+  images?: Uint8Array[]
 }): Promise<z.infer<S>> {
   const deadline = Date.now() + (o.budgetMs ?? DEFAULT_STRUCTURED_BUDGET_MS)
   const run = async (m: LanguageModel, timeoutMs: number) => {
@@ -29,7 +31,16 @@ export async function generateStructured<S extends z.ZodType>(o: {
       model: m,
       system: o.system,
       output: Output.object({ schema: o.schema }),
-      prompt: o.prompt,
+      ...(o.images?.length
+        ? {
+            messages: [
+              {
+                role: 'user' as const,
+                content: [{ type: 'text' as const, text: o.prompt }, ...o.images.map((image) => ({ type: 'image' as const, image }))],
+              },
+            ],
+          }
+        : { prompt: o.prompt }),
       abortSignal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
     })
     return o.schema.parse(output) as z.infer<S>

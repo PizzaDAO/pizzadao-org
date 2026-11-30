@@ -76,6 +76,11 @@ export const TOGGLES = {
   'calls.updatesCrewCallsPending': { env: 'CALL_UPDATES_CREW_CALLS_PENDING', legacy: ON_WORDS },
   // Off unless turned on: the host checklist's calendar button (Metalhead posts this week's crew calls in the call chat).
   'calls.updatesScheduleChatEnabled': { env: 'CALL_UPDATES_SCHEDULE_CHAT_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: the call-automation switches (plans/sausage-31207.md).
+  'calls.xIntentButtonsEnabled': { env: 'CALL_X_INTENT_BUTTONS_ENABLED', legacy: ON_WORDS },
+  'calls.kitchenButtonEnabled': { env: 'CALL_KITCHEN_BUTTON_ENABLED', legacy: ON_WORDS },
+  'calls.liveHostsChatWaitEnabled': { env: 'CALL_LIVE_HOSTS_CHAT_WAIT_ENABLED', legacy: ON_WORDS },
+  'calls.liveAwakeCitiesEnabled': { env: 'CALL_LIVE_AWAKE_CITIES_ENABLED', legacy: ON_WORDS },
   // Off unless turned on: render the spoken updates before the call so the button plays at once.
   'calls.updatesPrepEnabled': { env: 'CALL_UPDATES_PREP_ENABLED', legacy: ON_WORDS },
   'calls.updatesControlAnyMember': { env: 'CALL_UPDATES_CONTROL_ANY_MEMBER', legacy: ON_WORDS },
@@ -92,6 +97,12 @@ export const TOGGLES = {
   'calls.welcomeEnabled': { env: 'CALL_WELCOME_ENABLED', legacy: ON_WORDS },
   'calls.liveActionItemsEnabled': { env: 'CALL_LIVE_ACTION_ITEMS_ENABLED', legacy: ON_WORDS },
   'calls.chatActionItemsEnabled': { env: 'CALL_CHAT_ACTION_ITEMS_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: stricter action item rules in the summary and the live check (plans/olive-55290.md).
+  'calls.actionItemsRulesEnabled': { env: 'CALL_ACTION_ITEMS_RULES_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: the two-pass action item extraction after the summary.
+  'calls.actionExtractEnabled': { env: 'CALL_ACTION_EXTRACT_ENABLED', legacy: ON_WORDS },
+  // On unless the env var is an explicit off: echoed speech is left out of what the action item model reads.
+  'calls.actionExtractEchoFilter': { env: 'CALL_ACTION_EXTRACT_ECHO_FILTER', legacy: (raw) => !envKillsToggle(raw) },
   'calls.liveViewEnabled': { env: 'CALL_LIVE_VIEW_ENABLED', legacy: ON_WORDS },
   'calls.taskProposalsEnabled': { env: 'CALL_TASK_PROPOSALS_ENABLED', legacy: ON_WORDS },
   'calls.taskProposalsNudgeEnabled': { env: 'CALL_TASK_PROPOSALS_NUDGE_ENABLED', legacy: ON_WORDS },
@@ -133,6 +144,9 @@ export const TOGGLES = {
   'defaultPfp.assignEnabled': { env: 'DEFAULT_PFP_ASSIGN_ENABLED', legacy: ON_WORDS },
   'pfp.outfitOverlayEnabled': { env: 'PFP_OUTFIT_OVERLAY_ENABLED', legacy: ON_WORDS },
   'portrait.enabled': { env: 'MAFIA_PORTRAIT_ENABLED', legacy: (raw) => raw === '1' },
+  // On unless the env var is an explicit off: weapon check after each portrait, and PizzaDAO PFPs sent as style references.
+  'portrait.weaponCheckEnabled': { env: 'MAFIA_PORTRAIT_WEAPON_CHECK_ENABLED', legacy: (raw) => !envKillsToggle(raw) },
+  'portrait.styleRefsEnabled': { env: 'MAFIA_PORTRAIT_STYLE_REFS_ENABLED', legacy: (raw) => !envKillsToggle(raw) },
   // Both on unless the env var is an explicit off (the kill switch).
   'jobs.verifyPosts': { env: 'JOBS_VERIFY_POSTS', legacy: (raw) => !envKillsToggle(raw) },
   'jobs.unverifiableJobsPayOnClick': { env: 'JOBS_UNVERIFIABLE_PAY_ON_CLICK', legacy: (raw) => !envKillsToggle(raw) },

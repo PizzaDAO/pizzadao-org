@@ -233,7 +233,7 @@ function CardPopover({
             id={id}
             role="dialog"
             aria-label={t("viewProfile")}
-            className="paper-soft fixed block w-64 max-w-[80vw] rounded-[16px] border p-3 text-left text-sm font-normal normal-case shadow-lg"
+            className="paper-soft fixed block w-80 max-w-[calc(100vw-16px)] rounded-[16px] border p-3 text-left text-sm font-normal normal-case shadow-lg"
             style={{
                 top: pos?.top ?? 0,
                 left: pos?.left ?? 0,
@@ -263,10 +263,10 @@ function CardBody({ card }: { card: MemberCard }) {
     return (
         <span className="grid gap-2">
             <span className="flex items-center gap-3">
-                <Image src={pfpOrDefault(card.pfpUrl)} alt={card.pfpUrl ? "" : DEFAULT_PFP_ALT} width={44} height={44} unoptimized={!isOptimizableImage(pfpOrDefault(card.pfpUrl))} className="h-11 w-11 shrink-0 rounded-full object-cover" />
+                <Image src={pfpOrDefault(card.pfpUrl)} alt={card.pfpUrl ? "" : DEFAULT_PFP_ALT} width={72} height={72} unoptimized={!isOptimizableImage(pfpOrDefault(card.pfpUrl))} className="h-[72px] w-[72px] shrink-0 rounded-full bg-[#E8C48E] object-cover" />
                 <span className="min-w-0">
-                    <span className="block truncate font-semibold">{card.name}</span>
-                    {meta.length > 0 && <span className="block truncate text-xs text-foreground/65">{meta.join(" · ")}</span>}
+                    <span title={card.name} className="line-clamp-2 break-words font-semibold leading-tight [overflow-wrap:anywhere]">{card.name}</span>
+                    {meta.length > 0 && <span className="block break-words text-xs text-foreground/65">{meta.join(" · ")}</span>}
                 </span>
             </span>
             {sinceText && (
@@ -277,13 +277,13 @@ function CardBody({ card }: { card: MemberCard }) {
             <DiscordActivityLine activity={card.discordActivity} />
             {card.crews.length > 0 && (
                 <span className="flex flex-wrap gap-1" aria-label={t("crews")}>
-                    {card.crews.slice(0, 4).map((c) => (
+                    {card.crews.slice(0, 6).map((c) => (
                         <span key={c.id} className="rounded-full border border-foreground/15 px-2 py-0.5 text-xs">
                             {c.emoji ? `${c.emoji} ` : ""}
                             {c.label}
                         </span>
                     ))}
-                    {card.crews.length > 4 && <span className="px-1 text-xs text-foreground/60">+{card.crews.length - 4}</span>}
+                    {card.crews.length > 6 && <span className="px-1 text-xs text-foreground/60">+{card.crews.length - 6}</span>}
                 </span>
             )}
             <Link href={`/profile/${encodeURIComponent(card.memberId)}`} className="text-xs font-semibold text-tomato-readable underline underline-offset-2">

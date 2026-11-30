@@ -733,7 +733,7 @@ describe('reviewer edits', () => {
   it('400 for bad chapter times and oversized lists', async () => {
     asReviewer()
     expect((await patch({ chapters: [{ startMs: -1, title: 'x' }] })).status).toBe(400)
-    expect((await patch({ actionItems: Array.from({ length: 31 }, () => ({ text: 'x' })) })).status).toBe(400)
+    expect((await patch({ actionItems: Array.from({ length: 41 }, () => ({ text: 'x' })) })).status).toBe(400)
     expect(db.callRecording.update).not.toHaveBeenCalled()
   })
 

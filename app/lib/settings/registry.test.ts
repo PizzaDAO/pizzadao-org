@@ -5,6 +5,7 @@ vi.mock('@/app/lib/db', () => ({ prisma: {} }))
 
 import { SETTINGS, SETTING_KEYS, TRANSCRIPTION_KEYTERMS_DEFAULT, isSettingKey, parseSetting } from './registry'
 import { ECONOMY_SETTINGS } from './economy-settings'
+import { CALL_AUTOMATION_SETTINGS } from './call-automation-settings'
 import { CONTENT_SETTINGS } from './content-settings'
 import { DEFAULT_BUDDY_INTRO_TEXT } from './buddy-settings'
 
@@ -107,7 +108,7 @@ describe('settings registry', () => {
       ['nametags.fields.level', 1],
     ])
     // And the literal values today (a change here is a deliberate, reviewed change).
-    expect(SETTING_KEYS.filter((k) => !k.startsWith('guide.') && !k.startsWith('followups.') && !k.startsWith('payments.') && !k.startsWith('proposals.') && !k.startsWith('telegram.') && !k.startsWith('sheets.') && !k.startsWith('map.') && !k.startsWith('reminders.') && !k.startsWith('crews.') && !k.startsWith('crewCall.') && !k.startsWith('members.') && k !== 'wallets.requireSignature' && !k.startsWith('nametags.') && !k.startsWith('profile.eventsAttended.') && !k.startsWith('calls.updates') && k !== 'discord.metalheadCommandEnabled' && !ECONOMY_KEYS.has(k)).map((k) => [k, SETTINGS[k].default])).toEqual([
+    expect(SETTING_KEYS.filter((k) => !k.startsWith('guide.') && !k.startsWith('followups.') && !k.startsWith('payments.') && !k.startsWith('proposals.') && !k.startsWith('telegram.') && !k.startsWith('sheets.') && !k.startsWith('map.') && !k.startsWith('reminders.') && !k.startsWith('crews.') && !k.startsWith('crewCall.') && !k.startsWith('members.') && k !== 'wallets.requireSignature' && !k.startsWith('nametags.') && !k.startsWith('profile.eventsAttended.') && !k.startsWith('calls.updates') && !(k in CALL_AUTOMATION_SETTINGS) && k !== 'discord.metalheadCommandEnabled' && !ECONOMY_KEYS.has(k)).map((k) => [k, SETTINGS[k].default])).toEqual([
       ['calls.transcriptMinLevel', 6],
       ['calls.summaryMinLevel', 5],
       ['calls.actionItemsMinLevel', 4],
@@ -223,6 +224,12 @@ describe('settings registry', () => {
       ['calls.liveItemsRetentionDays', 30],
       ['calls.chatActionPrefixes', 'action:, ai:, todo:'],
       ['calls.liveActionItemsModel', ''],
+      ['calls.actionItemsRulesEnabled', false],
+      ['calls.actionExtractEnabled', false],
+      ['calls.actionExtractEchoFilter', true],
+      ['calls.actionExtractModel', ''],
+      ['calls.actionExtractChunkMinutes', 12],
+      ['calls.botNames', 'Metalhead'],
       ['calls.liveActionItemNote', 'Added to the call notes for review.'],
       ['calls.taskProposalsEnabled', false],
       ['calls.taskProposalsCrews', ''],
@@ -265,6 +272,9 @@ describe('settings registry', () => {
       ['games.enabled', false],
       ['crime.enabled', false],
       ['portrait.enabled', false],
+      ['portrait.weaponCheckEnabled', true],
+      ['portrait.weaponCheckModel', ''],
+      ['portrait.styleRefsEnabled', true],
       ['pfp.restyleEnabled', false],
       ['pfp.unlockedDmEnabled', false],
       ['pfp.readyDmEnabled', false],

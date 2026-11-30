@@ -22,6 +22,8 @@ import {
   type AnnounceRow,
   type LiveStore,
 } from './live-announce'
+import { runHostsChatReminder, tweetLinkOf } from './live-announce'
+import { HOSTS_CHAT_TEMPLATE_DEFAULT } from '@/app/lib/settings/call-automation-settings'
 import { liveReplyText, resolveLiveContext, resolveSessionEvent } from './live-announce-command'
 import { currentCallEvent } from './progress-command'
 
@@ -63,6 +65,13 @@ function memStore() {
       const r = rows.get(k)
       if (!r || r.reminderQueuedAt) return false
       r.reminderQueuedAt = now
+      return true
+    },
+    releaseHostsChat: async (k) => void (rows.get(k) && (rows.get(k)!.hostsChatQueuedAt = null)),
+    claimHostsChat: async (k, now) => {
+      const r = rows.get(k)
+      if (!r || r.hostsChatQueuedAt) return false
+      r.hostsChatQueuedAt = now
       return true
     },
     dueReminders: async (now, only) => [...rows.values()].filter((r) => !r.reminderQueuedAt && r.reminderDueAt <= now && (!only || r.occurrenceKey === only)),
@@ -493,5 +502,135 @@ describe('stream link ask', () => {
     const h = harness(ASK)
     await runLiveAnnounce({ mode: 'auto', ctx: CTX, streamLink: 'https://x.com/i/broadcasts/abc' }, h.deps)
     expect(asks(h)).toHaveLength(0)
+  })
+})
+
+const TZ = new Map([
+  ['lisbon', 'Europe/Lisbon'],
+  ['tokyo', 'Asia/Tokyo'],
+  ['denver', 'America/Denver'],
+  ['berlin', 'Europe/Berlin'],
+])
+
+describe('daytime city groups', () => {
+  const ON = { 'telegram.cityPostsEnabled': true, 'calls.liveAwakeCitiesEnabled': true, 'calls.liveAwakeFromHour': 9, 'calls.liveAwakeToHour': 22, 'calls.liveAwakeCityCount': 2, 'calls.liveRandomCityKeys': ['lisbon', 'tokyo', 'denver', 'berlin'], 'calls.liveRandomCityNoRepeat': 0, 'calls.liveCityTimezones': '', 'calls.liveAwakeUseDirectory': false }
+  const run = (over: Record<string, unknown> = {}, env: Record<string, string> = PROD) => {
+    const h = harness({ ...ON, ...over }, env)
+    return { h, p: runLiveAnnounce({ mode: 'auto', ctx: CTX, streamLink: null }, { ...h.deps, timezones: async () => TZ, random: () => 0 }) }
+  }
+  it('queues only cities where it is daytime (20:01 UTC: not Tokyo at 05:01)', async () => {
+    const { h, p } = run()
+    await p
+    const keys = ((h.enqueue.mock.calls[0] as unknown as [{ extraCityKeys: string[] }])[0]).extraCityKeys
+    expect(keys.sort()).toEqual(['denver', 'lisbon'])
+    expect([...(h.rows.values().next().value?.extraCityKeys ?? [])].sort()).toEqual(['denver', 'lisbon'])
+  })
+  it('skips a city with no time zone and lets an override win', async () => {
+    const { h, p } = run({ 'calls.liveRandomCityKeys': ['atlantis', 'tokyo'], 'calls.liveCityTimezones': 'tokyo = America/New_York' })
+    await p
+    expect(((h.enqueue.mock.calls[0] as unknown as [{ extraCityKeys: string[] }])[0]).extraCityKeys).toEqual(['tokyo'])
+  })
+  it('queues no extra city when none is awake (never falls back to a sleeping one)', async () => {
+    const { h, p } = run({ 'calls.liveRandomCityKeys': ['tokyo'] })
+    await p
+    const arg = h.enqueue.mock.calls[0] as unknown as [{ extraCityKeys?: string[] }]
+    expect(arg[0].extraCityKeys).toBeUndefined()
+  })
+  it('is off by default and on previews', async () => {
+    const off = run({ 'calls.liveAwakeCitiesEnabled': false })
+    await off.p
+    expect(((off.h.enqueue.mock.calls[0] as unknown as [{ extraCityKeys?: string[] }])[0]).extraCityKeys).toEqual(['lisbon'])
+    const prev = run({}, { ...PROD, VERCEL_ENV: 'preview' })
+    await prev.p
+    expect(prev.h.enqueue).not.toHaveBeenCalled()
+  })
+  it('the env kill switch wins', async () => {
+    const { h, p } = run({}, { ...PROD, CALL_LIVE_AWAKE_CITIES_ENABLED: 'off' })
+    await p
+    expect(((h.enqueue.mock.calls[0] as unknown as [{ extraCityKeys?: string[] }])[0]).extraCityKeys).toEqual(['lisbon'])
+  })
+})
+
+describe('hosts chat reminder that waits for the tweet', () => {
+  const ON = { 'telegram.cityPostsEnabled': true, 'calls.liveHostsChatWaitEnabled': true, 'calls.liveHostsChatCity': 'Hosts', 'calls.liveHostsChatTemplate': 'Repost {tweetLink}[[ Join: {eventLink}]]', 'calls.liveHostsChatWaitMinutes': 15, 'calls.liveHostsChatWithoutTweet': true, 'calls.liveRandomCityKeys': [], 'calls.liveAwakeCitiesEnabled': false }
+  const TWEET = 'https://x.com/pizzadao/status/123'
+  const setup = async (over: Record<string, unknown> = {}, env: Record<string, string> = PROD) => {
+    const h = harness({ ...ON, ...over }, env)
+    await runLiveAnnounce({ mode: 'auto', ctx: CTX, streamLink: null }, h.deps)
+    return h
+  }
+  const key = '777:2026-11-15'
+  const at = (min: number) => () => new Date(START.getTime() + min * 60_000)
+  it('keeps the hosts chat out of the immediate live post and the reminder', async () => {
+    const h = await setup()
+    expect((h.enqueue.mock.calls[0] as unknown as [{ excludeCityKeys: string[] }])[0].excludeCityKeys).toEqual(['hosts'])
+  })
+  it('waits without a tweet, then posts the tweet link to the hosts chat once it arrives', async () => {
+    const h = await setup()
+    h.enqueue.mockClear()
+    expect(await runHostsChatReminder(key, { streamLink: null }, { ...h.deps, now: at(5) })).toBe('waiting')
+    expect(h.enqueue).not.toHaveBeenCalled()
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(6) })).toBe('queued')
+    const arg = (h.enqueue.mock.calls[0] as unknown as [{ kind: string; text: string; extraCityKeys: string[] }])[0]
+    expect(arg).toMatchObject({ kind: 'livehost', extraCityKeys: ['hosts'] })
+    expect(arg.text).toContain(TWEET)
+  })
+  it('a broadcast link is posted at once; after the wait it posts without a link, unless that is switched off', async () => {
+    const b = await setup()
+    b.enqueue.mockClear()
+    expect(await runHostsChatReminder(key, { streamLink: 'https://x.com/i/broadcasts/abc' }, { ...b.deps, now: at(2) })).toBe('queued')
+    expect((b.enqueue.mock.calls[0] as unknown as [{ text: string }])[0].text).toContain('broadcasts/abc')
+    const h = await setup()
+    h.enqueue.mockClear()
+    expect(await runHostsChatReminder(key, { streamLink: null }, { ...h.deps, now: at(16) })).toBe('queued')
+    const g = await setup({ 'calls.liveHostsChatWithoutTweet': false })
+    g.enqueue.mockClear()
+    expect(await runHostsChatReminder(key, { streamLink: null }, { ...g.deps, now: at(16) })).toBe('waiting')
+    expect(g.enqueue).not.toHaveBeenCalled()
+  })
+  it('never queues twice, even for concurrent ticks', async () => {
+    const h = await setup()
+    h.enqueue.mockClear()
+    const r = await Promise.all([1, 2, 3].map(() => runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(6) })))
+    expect(r.filter((x) => x === 'queued')).toHaveLength(1)
+    expect(h.enqueue).toHaveBeenCalledTimes(1)
+  })
+  it('does nothing when off, with no hosts key, or on a preview; today\'s post is unchanged when off', async () => {
+    const off = await setup({ 'calls.liveHostsChatWaitEnabled': false })
+    expect((off.enqueue.mock.calls[0] as unknown as [{ excludeCityKeys?: string[] }])[0].excludeCityKeys).toBeUndefined()
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...off.deps, now: at(6) })).toBe('off')
+    const nokey = await setup({ 'calls.liveHostsChatCity': '' })
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...nokey.deps, now: at(6) })).toBe('off')
+    const prev = await setup({}, { ...PROD, VERCEL_ENV: 'preview' })
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...prev.deps, now: at(6) })).toBe('off')
+  })
+  it('releases the claim when the enqueue throws or queues nothing, so a later tick retries', async () => {
+    const h = await setup()
+    h.enqueue.mockClear()
+    h.enqueue.mockRejectedValueOnce(new Error('db'))
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(6) })).toBe('waiting')
+    expect(h.rows.get(key)!.hostsChatQueuedAt).toBeNull()
+    h.enqueue.mockResolvedValueOnce({ queued: 0 })
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(7) })).toBe('waiting')
+    expect(await runHostsChatReminder(key, { streamLink: TWEET }, { ...h.deps, now: at(8) })).toBe('queued')
+    expect(h.rows.get(key)!.hostsChatQueuedAt).not.toBeNull()
+  })
+  it('the old random picker never picks the hosts chat while the wait is on', async () => {
+    const h = harness({ 'telegram.cityPostsEnabled': true, 'calls.liveHostsChatWaitEnabled': true, 'calls.liveHostsChatCity': 'hosts', 'calls.liveRandomCityKeys': ['hosts'], 'calls.liveRandomCityNoRepeat': 0 })
+    await runLiveAnnounce({ mode: 'auto', ctx: CTX }, h.deps)
+    expect(h.rows.get('777:2026-11-15')!.randomCityKey).toBeNull()
+  })
+  it('the default template reads cleanly with and without a tweet link and an event link', () => {
+    const t = HOSTS_CHAT_TEMPLATE_DEFAULT
+    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: 'https://e/1' })).toBe('🍕 Community Call is live. Please repost and reply: ' + TWEET + ' Join: https://e/1')
+    expect(renderTemplate(t, { tweetLink: '', eventLink: 'https://e/1' })).toBe('🍕 Community Call is live. Join: https://e/1')
+    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: '' })).toBe('🍕 Community Call is live. Please repost and reply: ' + TWEET)
+    expect(renderTemplate(t, { tweetLink: '', eventLink: '' })).toBe('🍕 Community Call is live.')
+  })
+  it('tweetLinkOf accepts status and broadcast links', () => {
+    expect(tweetLinkOf(TWEET)).toBe(TWEET)
+    expect(tweetLinkOf('https://x.com/i/broadcasts/abc')).toBe('https://x.com/i/broadcasts/abc')
+    expect(tweetLinkOf('https://evil.com/a/status/1')).toBeNull()
+    expect(tweetLinkOf(null)).toBeNull()
   })
 })
