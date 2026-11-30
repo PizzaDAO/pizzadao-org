@@ -202,7 +202,10 @@ describe('claims', () => {
     expect(JSON.stringify(claim.where.OR)).toContain('"startsWith":"uncertain:"')
     expect(JSON.stringify(claim.where.OR)).toContain('"postError":null')
     expect(p.$transaction).toHaveBeenCalled()
-    expect(p.$queryRaw).toHaveBeenCalled()
+    // The lock is a void SELECT: through $queryRaw it fails on the Neon adapter, so it must go through $executeRaw.
+    expect(p.$executeRaw).toHaveBeenCalled()
+    expect(p.$queryRaw).not.toHaveBeenCalled()
+    expect(String(((p.$executeRaw as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0] as string[])[0])).toMatch(/pg_advisory_xact_lock/)
   })
 
   it('an expired claim becomes an uncertain failure, never a new claim and never a post', async () => {
@@ -240,6 +243,15 @@ describe('claims', () => {
     const fetchImpl = okFetch()
     const r = await postHackathon('h1', 'u1', { env: prod, fetchImpl: fetchImpl as never, now })
     expect(r).toMatchObject({ ok: true, mode: 'live', roles: [] })
+  })
+})
+
+describe('source guard', () => {
+  it('the advisory lock uses $executeRaw and no $queryRaw appears for it', async () => {
+    const fs = await import('node:fs')
+    const src = fs.readFileSync(new URL('./discord-post.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/\$executeRaw`SELECT pg_advisory_xact_lock/)
+    expect(src).not.toMatch(/\$queryRaw/)
   })
 })
 

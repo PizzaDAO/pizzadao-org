@@ -90,6 +90,12 @@ export async function runHackathonSources(opts: RunOptions = {}): Promise<Source
         const channels = settings.get('hackathons.telegramChannels')
         const merged: SourceResult = { key: 'telegram', ok: true, seen: 0, matched: 0, queued: 0, attached: 0, skipped: 0 }
         for (const ch of channels) {
+          if (Date.now() > ctx.deadline - 3_000) {
+            merged.notes = [...(merged.notes ?? []), `${ch}: skipped, out of time`]
+            merged.ok = false
+            merged.error = [merged.error, `${ch}: out of time`].filter(Boolean).join('; ')
+            continue
+          }
           const r = await runTelegramChannel(ctx, ch, feeds)
           merged.seen += r.seen
           merged.matched += r.matched

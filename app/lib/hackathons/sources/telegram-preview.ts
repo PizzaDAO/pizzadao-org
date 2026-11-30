@@ -60,11 +60,13 @@ export function parseTelegramPreview(html: string, channel: string): TelegramPar
   return { ok: true, posts, oldest: posts[0].id }
 }
 
+/** A feed fetch is not started with less than this left (robots.txt and the feed, each clamped to the deadline). */
+const MIN_FEED_MS = 3_000
 const EXTRA = /\b(competitions?|bount(?:y|ies))\b/i
 
-async function fetchPreviewPage(fetchImpl: Fetch, channel: string, before?: number): Promise<TelegramParse> {
+async function fetchPreviewPage(fetchImpl: Fetch, channel: string, deadline: number, before?: number): Promise<TelegramParse> {
   const url = `https://t.me/s/${encodeURIComponent(channel)}${before ? `?before=${before}` : ''}`
-  const r = await politeFetch(fetchImpl, url)
+  const r = await politeFetch(fetchImpl, url, { deadline })
   if (!r.ok) return { ok: false, error: `${r.error}${r.detail ? `:${r.detail}` : ''}` }
   return parseTelegramPreview(r.res.text, channel)
 }
@@ -76,21 +78,21 @@ export async function runTelegramChannel(ctx: SourceCtx, channel: string, rssFee
   const cursorRaw = await loadCursor(key)
   const cursor = cursorRaw && /^\d+$/.test(cursorRaw) ? Number(cursorRaw) : 0
 
-  let page = await fetchPreviewPage(ctx.fetchImpl, channel)
+  let page = await fetchPreviewPage(ctx.fetchImpl, channel, ctx.deadline)
   const posts: TelegramPost[] = []
   if (page.ok) {
     posts.push(...page.posts)
     // First run: one more page back. Later runs: keep going back only while everything on the page is new.
     const pages = cursor === 0 ? 2 : 4
     for (let i = 1; i < pages && page.ok && page.oldest && (cursor === 0 || page.oldest > cursor) && timeLeft(ctx) > 12_000; i++) {
-      page = await fetchPreviewPage(ctx.fetchImpl, channel, page.oldest)
+      page = await fetchPreviewPage(ctx.fetchImpl, channel, ctx.deadline, page.oldest)
       if (page.ok) posts.push(...page.posts)
     }
   }
   if (posts.length === 0) {
     const reason = page.ok ? 'no_posts' : page.error
-    // The preview did not work: try the feeds (the same pipeline), and report why in the state.
-    const viaRss = await runRssFallback(ctx, key, rssFeeds)
+    // The preview did not work: try the feeds (the same pipeline), and report why in the state. Only with time left.
+    const viaRss = timeLeft(ctx) > MIN_FEED_MS ? await runRssFallback(ctx, key, rssFeeds) : { ...emptyResult(`${key}:rss`), ok: false, error: 'out_of_time' }
     result.seen += viaRss.seen
     result.matched += viaRss.matched
     result.queued += viaRss.queued
@@ -142,7 +144,11 @@ async function runRssFallback(ctx: SourceCtx, key: string, feeds: readonly strin
   const modelCalls = { n: 0 }
   let lastError: string | undefined
   for (const feed of feeds) {
-    const r = await fetchRssItems(ctx.fetchImpl, feed)
+    if (timeLeft(ctx) <= MIN_FEED_MS) {
+      lastError = 'out_of_time'
+      break
+    }
+    const r = await fetchRssItems(ctx.fetchImpl, feed, ctx.deadline)
     if (!r.ok) {
       lastError = r.error
       continue

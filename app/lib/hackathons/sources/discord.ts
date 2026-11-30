@@ -5,6 +5,7 @@
  * recorder bot already has it).
  */
 import { fetchCapped } from '@/app/lib/mission-verify/net'
+import { MIN_REQUEST_MS, requestTimeout } from '../http'
 import { passesPrefilter } from '../prefilter'
 import { emptyResult, type SourceResult } from '../types'
 import { ingestText, loadCursor, saveState, shortExcerpt, timeLeft, type SourceCtx } from './shared'
@@ -54,7 +55,10 @@ export function everyoneCanView(channel: { guild_id?: string; permission_overwri
 }
 
 async function getJson(ctx: SourceCtx, token: string, path: string): Promise<{ status: number; json: unknown } | null> {
-  const r = await fetchCapped(ctx.fetchImpl, `${API}${path}`, { headers: { Authorization: `Bot ${token}`, Accept: 'application/json' } }, { timeoutMs: 8000, maxBytes: 2 * 1024 * 1024 })
+  // Every request gets what is left before the source's deadline, never a fresh 8 s; none starts without room.
+  const timeoutMs = requestTimeout(ctx.deadline)
+  if (timeoutMs < MIN_REQUEST_MS) return null
+  const r = await fetchCapped(ctx.fetchImpl, `${API}${path}`, { headers: { Authorization: `Bot ${token}`, Accept: 'application/json' } }, { timeoutMs, maxBytes: 2 * 1024 * 1024 })
   if (!r) return null
   try {
     return { status: r.status, json: JSON.parse(r.text) }
@@ -87,7 +91,11 @@ export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly stri
   }
   for (const channelId of channelIds) {
     // One channel needs two small requests before any message is read.
-    if (timeLeft(ctx) < 10_000 || result.queued >= ctx.maxNew) break
+    if (result.queued >= ctx.maxNew) break
+    if (timeLeft(ctx) < 10_000) {
+      errors.push(`${channelId}: not read, out of time`)
+      continue
+    }
     const key = `discord:${channelId}`
     let channelError: string | null = null
     let newest: string | null = null

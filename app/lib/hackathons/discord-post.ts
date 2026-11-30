@@ -168,7 +168,8 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
   // under a lock, so two posts cannot both fit under the weekly cap.
   const claimNotes: string[] = []
   const claim = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(${CAP_LOCK})`
+    // $executeRaw: a void SELECT through the row-returning helper fails on the Neon adapter (same guard as the disavow store).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CAP_LOCK})`
     const used = wanted.length ? await roleTagPostsThisWeek(tx as unknown as Tx, now, id) : 0
     const finalRoles = capRoles(wanted, used, maxPings, claimNotes)
     const r = await tx.hackathon.updateMany({

@@ -67,7 +67,7 @@ export function mapDevfolioHit(hit: DevfolioHit, now: Date): CandidateFields | n
 
 export async function runDevfolioSource(ctx: SourceCtx): Promise<SourceResult> {
   const result = emptyResult('devfolio')
-  const r = await politeFetch(ctx.fetchImpl, DEVFOLIO_SEARCH, { method: 'POST', body: { type: 'application_open', from: 0, size: 50 }, accept: 'application/json', maxBytes: 4 * 1024 * 1024 })
+  const r = await politeFetch(ctx.fetchImpl, DEVFOLIO_SEARCH, { method: 'POST', body: { type: 'application_open', from: 0, size: 50 }, accept: 'application/json', maxBytes: 4 * 1024 * 1024, deadline: ctx.deadline })
   if (!r.ok) {
     result.ok = false
     result.error = `${r.error}${r.detail ? `:${r.detail}` : ''}`

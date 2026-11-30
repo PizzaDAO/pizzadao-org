@@ -73,7 +73,7 @@ export function parseEthglobalEvents(html: string, now: Date): CandidateFields[]
 
 export async function runEthglobalSource(ctx: SourceCtx): Promise<SourceResult> {
   const result = emptyResult('ethglobal')
-  const r = await politeFetch(ctx.fetchImpl, ETHGLOBAL_EVENTS)
+  const r = await politeFetch(ctx.fetchImpl, ETHGLOBAL_EVENTS, { deadline: ctx.deadline })
   if (!r.ok) {
     // Not a failure of ours: the site declines automated readers, and we respect that.
     result.ok = false

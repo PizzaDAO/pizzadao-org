@@ -91,9 +91,11 @@ export async function ingestText(
   modelCalls.n++
   const fields = await (ctx.extract ?? extractHackathon)({ text: input.text, links: input.links, model: ctx.model, now: ctx.now, budgetMs })
   if (fields === 'error') {
-    // The model failed: leave the post unmarked so a later run tries it again.
+    // The model failed: leave the post unmarked and STOP, so the caller keeps its cursor before this post and the
+    // next run tries it again (nothing after it is read past it).
     result.skipped++
-    return true
+    result.notes = [...(result.notes ?? []), 'stopped: model error']
+    return false
   }
   if (!fields) {
     // Looked like a hackathon to the prefilter but is not one: remember that, so it is not sent to the model every run.

@@ -13,13 +13,13 @@ import { isDreadPizzaRoberts } from '@/app/lib/mission-review-access'
 import { getSetting } from '@/app/lib/settings'
 
 /**
- * Roster status that counts as an active member of the crew: a lead or capo, or "hot" / "warm" / "active"
+ * Roster status that counts as an active member of the crew: a lead or capo, or "hot" / "active" ("warm" is assigned automatically from call attendance, so it does not count)
  * (an optional rank number in front, like "2. Hot"). Cold, bench, former and anything unknown do not count.
  */
 export function isActiveRosterStatus(status: string | null | undefined): boolean {
   if (isLeadStatus(status)) return true
   const s = (status ?? '').trim().replace(/^\d+\s*[.):\-–—]?\s*/, '')
-  return /^(hot|warm|active)$/i.test(s)
+  return /^(hot|active)$/i.test(s)
 }
 
 /** Whether the Discord user is an active member or lead of the crew's roster. Fails closed. */

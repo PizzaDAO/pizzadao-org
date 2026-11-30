@@ -18,6 +18,28 @@ export const netDeps: { lookup?: Lookup } = {}
 /** https, no credentials, and the host (and everything it resolves to) is a public address. */
 export const isPublicTarget = (url: string) => isSafePublicUrl(url, netDeps.lookup)
 
+/** Kept back from a deadline so the last request can still be abandoned and reported in time. */
+export const TIME_MARGIN_MS = 500
+/** A request is not started with less than this left. */
+export const MIN_REQUEST_MS = 1000
+
+/** How long one request may take: the usual cap, cut to what is left before `deadline` (epoch ms). */
+export function requestTimeout(deadline: number | undefined, cap = SOURCE_TIMEOUT_MS, now = Date.now()): number {
+  return deadline === undefined ? cap : Math.min(cap, deadline - now - TIME_MARGIN_MS)
+}
+
+/** The public-address check (it may do DNS), abandoned when the deadline passes: false then. */
+async function publicWithin(url: string, deadline: number | undefined): Promise<boolean> {
+  const ms = requestTimeout(deadline)
+  if (ms < MIN_REQUEST_MS) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([isPublicTarget(url), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), ms) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export interface RobotsGroup {
   agents: string[]
   rules: Array<{ allow: boolean; path: string }>
@@ -93,7 +115,7 @@ export function looksLikeBotCheck(status: number, body: string): boolean {
  * Whether robots.txt lets us fetch this URL. A missing robots.txt (404/410) allows everything; an
  * unreachable one, a bot check or an error means we do NOT fetch (we cannot tell what the site wants).
  */
-export async function robotsAllows(fetchImpl: Fetch, rawUrl: string, now: number = Date.now()): Promise<{ ok: true } | { ok: false; reason: string }> {
+export async function robotsAllows(fetchImpl: Fetch, rawUrl: string, now: number = Date.now(), deadline?: number): Promise<{ ok: true } | { ok: false; reason: string }> {
   let u: URL
   try {
     u = new URL(rawUrl)
@@ -101,10 +123,12 @@ export async function robotsAllows(fetchImpl: Fetch, rawUrl: string, now: number
     return { ok: false, reason: 'bad_url' }
   }
   const origin = u.origin
-  if (!(await isPublicTarget(origin))) return { ok: false, reason: 'unsafe_address' }
+  if (!(await publicWithin(origin, deadline))) return { ok: false, reason: requestTimeout(deadline) < MIN_REQUEST_MS ? 'out_of_time' : 'unsafe_address' }
   let entry = robotsCache.get(origin)
   if (!entry || now - entry.at > ROBOTS_TTL_MS) {
-    const res = await fetchCapped(fetchImpl, `${origin}/robots.txt`, { headers: { 'User-Agent': HACKATHON_USER_AGENT, Accept: 'text/plain' }, redirect: 'manual', credentials: 'omit' }, { timeoutMs: SOURCE_TIMEOUT_MS, maxBytes: 200 * 1024 })
+    const robotsMs = requestTimeout(deadline)
+    if (robotsMs < MIN_REQUEST_MS) return { ok: false, reason: 'out_of_time' }
+    const res = await fetchCapped(fetchImpl, `${origin}/robots.txt`, { headers: { 'User-Agent': HACKATHON_USER_AGENT, Accept: 'text/plain' }, redirect: 'manual', credentials: 'omit' }, { timeoutMs: robotsMs, maxBytes: 200 * 1024 })
     let groups: RobotsGroup[] | 'blocked'
     if (!res) groups = 'blocked'
     else if (res.status === 404 || res.status === 410) groups = []
@@ -121,7 +145,7 @@ export interface PoliteResult {
   res: CappedResponse
 }
 
-export type PoliteError = 'robots' | 'network' | 'bot_check' | 'http' | 'unsafe'
+export type PoliteError = 'robots' | 'network' | 'bot_check' | 'http' | 'unsafe' | 'timeout'
 
 const MAX_HOPS = 3
 
@@ -132,22 +156,26 @@ const MAX_HOPS = 3
 export async function politeFetch(
   fetchImpl: Fetch,
   url: string,
-  opts: { method?: 'GET' | 'POST'; body?: unknown; accept?: string; skipRobots?: boolean; maxBytes?: number; timeoutMs?: number } = {},
+  opts: { method?: 'GET' | 'POST'; body?: unknown; accept?: string; skipRobots?: boolean; maxBytes?: number; timeoutMs?: number; /** Epoch ms: nothing starts or waits past it. */ deadline?: number } = {},
 ): Promise<{ ok: true; res: CappedResponse } | { ok: false; error: PoliteError; detail?: string }> {
   const headers: Record<string, string> = { 'User-Agent': HACKATHON_USER_AGENT, Accept: opts.accept ?? 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.5' }
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
   let target = url
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
-    if (!(await isPublicTarget(target))) return { ok: false, error: 'unsafe', detail: 'unsafe_address' }
+    if (requestTimeout(opts.deadline) < MIN_REQUEST_MS) return { ok: false, error: 'timeout', detail: 'out_of_time' }
+    if (!(await publicWithin(target, opts.deadline))) return requestTimeout(opts.deadline) < MIN_REQUEST_MS ? { ok: false, error: 'timeout', detail: 'out_of_time' } : { ok: false, error: 'unsafe', detail: 'unsafe_address' }
     if (!opts.skipRobots || hop > 0) {
-      const allowed = await robotsAllows(fetchImpl, target)
-      if (!allowed.ok) return { ok: false, error: allowed.reason === 'disallowed_by_robots' ? 'robots' : allowed.reason === 'unsafe_address' ? 'unsafe' : 'bot_check', detail: allowed.reason }
+      const allowed = await robotsAllows(fetchImpl, target, Date.now(), opts.deadline)
+      if (!allowed.ok) return { ok: false, error: allowed.reason === 'out_of_time' ? 'timeout' : allowed.reason === 'disallowed_by_robots' ? 'robots' : allowed.reason === 'unsafe_address' ? 'unsafe' : 'bot_check', detail: allowed.reason }
     }
+    // Each hop gets what is left, not a fresh timeout.
+    const hopMs = Math.min(opts.timeoutMs ?? SOURCE_TIMEOUT_MS, requestTimeout(opts.deadline))
+    if (hopMs < MIN_REQUEST_MS) return { ok: false, error: 'timeout', detail: 'out_of_time' }
     const res = await fetchCapped(
       fetchImpl,
       target,
       { method: opts.method ?? 'GET', headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}), redirect: 'manual', credentials: 'omit' },
-      { timeoutMs: opts.timeoutMs ?? SOURCE_TIMEOUT_MS, maxBytes: opts.maxBytes ?? SOURCE_MAX_BYTES },
+      { timeoutMs: hopMs, maxBytes: opts.maxBytes ?? SOURCE_MAX_BYTES },
     )
     if (!res) return { ok: false, error: 'network' }
     if (res.status >= 300 && res.status < 400) {

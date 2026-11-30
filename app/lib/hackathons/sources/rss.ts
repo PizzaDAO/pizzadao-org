@@ -40,7 +40,7 @@ export function parseFeed(xml: string): RssParse {
   return { ok: true, items }
 }
 
-export async function fetchRssItems(fetchImpl: Fetch, feedUrl: string): Promise<RssParse> {
+export async function fetchRssItems(fetchImpl: Fetch, feedUrl: string, deadline?: number): Promise<RssParse> {
   let host = ''
   try {
     const u = new URL(feedUrl)
@@ -49,7 +49,7 @@ export async function fetchRssItems(fetchImpl: Fetch, feedUrl: string): Promise<
   } catch {
     return { ok: false, error: 'bad_feed_url' }
   }
-  const r = await politeFetch(fetchImpl, feedUrl, { accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8', maxBytes: 2 * 1024 * 1024 })
+  const r = await politeFetch(fetchImpl, feedUrl, { accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8', maxBytes: 2 * 1024 * 1024, deadline })
   if (!r.ok) return { ok: false, error: `${r.error}${r.detail ? `:${r.detail}` : ''}` }
   return parseFeed(r.res.text)
 }
