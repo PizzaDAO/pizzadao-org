@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isCronAuthorized } from '@/app/lib/cron-auth'
 import { internalError } from '@/app/lib/errors/error-response'
-import { generateAndStoreSummaryResult } from '@/app/lib/calls/recordings'
+import { extractActionItemsForRecording, generateAndStoreSummaryResult } from '@/app/lib/calls/recordings'
 import { listNeedingSummary, listPendingTranscription, transcribeRecording, USED_OPENAI } from '@/app/lib/calls/transcribe'
 import { sweepLiveData } from '@/app/lib/calls/live-run'
 
@@ -40,6 +40,7 @@ export async function GET(request: NextRequest) {
     if (Date.now() - started < 150_000) {
       for (const rec of await listNeedingSummary()) {
         const r = await generateAndStoreSummaryResult(rec.id, { onlyIfEmpty: true, unlessEdited: true, budgetMs: Math.max(0, 290_000 - (Date.now() - started)) })
+        if (r === 'ok') await extractActionItemsForRecording(rec.id, { budgetMs: Math.max(0, 285_000 - (Date.now() - started)) })
         results.push({ id: rec.id, outcome: r === 'ok' ? 'summarized' : r === 'skipped' ? 'summary-skipped' : 'summary-failed' })
         if (Date.now() - started > 150_000) break
       }
