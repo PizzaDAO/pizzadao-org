@@ -84,7 +84,7 @@ export function crewCallLines(rows: WeekCall[], o: CrewCallOptions): string[] {
       what = first ? o.say(first) : ''
     }
     let text = `${label} met on ${weekday(newest.startedAt)}${what ? `: ${what.replace(/[.!?…]+$/, '')}` : ''}.`
-    if (sorted.length > 1) text += ' They met again later in the week.'
+    if (sorted.length > 1) text += sorted.length === 2 ? ' They met twice this week.' : ` They met ${sorted.length} times this week.`
     if (o.counts) {
       const c = actionCounts(newest.actionItems)
       if (c.total > 0) text += ` ${plural(c.total, 'action item', 'action items')}${c.done > 0 ? `, ${c.done} done` : ''}.`

@@ -96,7 +96,7 @@ export interface UpdatesDeps {
   /** Published calls of the past 7 days from every crew (selection and privacy rules are applied by the builder). */
   weekCrewCalls?: (now: Date) => Promise<{ rows: WeekCall[]; importedOk: boolean }>
   /** How many non-rejected, unpublished calls of the past 7 days a crew may have (labels only, no text). */
-  weekPendingCalls?: (now: Date, filter: PostFilter) => Promise<number>
+  weekPendingCalls?: (now: Date, filter: PostFilter, ownCrewId?: string) => Promise<number>
   /** Crew calls scheduled in the next 7 days. */
   weekSchedule?: (now: Date) => Promise<ScheduledCrewCall[]>
   /** Uniform [0, 1) randomness for lead-ins; injectable (seeded) for tests. Defaults to Math.random. */
@@ -371,7 +371,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       if (wk) {
         const lines = crewCallLines(wk.rows, { filter, importedOk: wk.importedOk, ownCrewId: crew.id, now, counts: settings.crewCallsCounts === true, say })
         if (lines.length) {
-          const pendingN = settings.crewCallsPending && deps.weekPendingCalls ? await deps.weekPendingCalls(now, filter).catch(() => 0) : 0
+          const pendingN = settings.crewCallsPending && deps.weekPendingCalls ? await deps.weekPendingCalls(now, filter, crew.id).catch(() => 0) : 0
           const pending = pendingLine(pendingN)
           sections.set('crew-calls', ["Here's what the crews did this week.", ...lines, ...(pending ? [pending] : [])])
         }

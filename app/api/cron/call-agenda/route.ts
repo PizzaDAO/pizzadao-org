@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isCronAuthorized } from '@/app/lib/cron-auth'
-import { internalError } from '@/app/lib/errors/error-response'
 import { callAgendaEnabled, runCallAgenda } from '@/app/lib/call-agenda/run'
 import { runReviewNudge } from '@/app/lib/call-updates/review-nudge'
 import { prepareUpcomingUpdates } from '@/app/lib/call-updates/prepare'
@@ -23,27 +22,31 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   const body: Record<string, unknown> = {}
-  let agendaError: unknown = null
+  let failed = false
 
   try {
     body.agenda = (await callAgendaEnabled()) ? await runCallAgenda() : { skipped: 'disabled' }
   } catch (err) {
-    agendaError = err
+    console.error('[cron/call-agenda] agenda failed', err instanceof Error ? err.message : String(err))
+    body.agenda = { error: true }
+    failed = true
   }
   try {
     body.nudge = await runReviewNudge()
   } catch (err) {
     console.error('[cron/call-agenda] review nudge failed', err instanceof Error ? err.message : String(err))
     body.nudge = { error: true }
+    failed = true
   }
   try {
     body.prep = await prepareUpcomingUpdates()
   } catch (err) {
     console.error('[cron/call-agenda] prepare failed', err instanceof Error ? err.message : String(err))
     body.prep = { error: true }
+    failed = true
   }
 
-  if (agendaError) return internalError(agendaError, 'cron/call-agenda', 'Call agenda cron failed')
+  // Every step's result is logged, and any step that threw makes the whole run a 500 for the cron monitor.
   console.log('[cron/call-agenda]', JSON.stringify(body))
-  return NextResponse.json(body)
+  return NextResponse.json(body, { status: failed ? 500 : 200 })
 }

@@ -24,6 +24,7 @@ function deps(over: Partial<PrepDeps> = {}): PrepDeps {
     events: vi.fn(async () => [ev('e1', new Date('2026-11-30T00:15:00Z'))]),
     resolveCrew: async () => 'ops',
     build: vi.fn(async () => SCRIPT),
+    inspect: vi.fn(async () => ({ ready: 0, total: 2 })),
     render: vi.fn(async () => ({ clips: [], generated: 2, cached: 0 })),
     ...over,
   }
@@ -61,7 +62,28 @@ describe('prepareUpcomingUpdates', () => {
     expect(r.outcomes[0]).toMatchObject({ status: 'prepared', generated: 0, cached: 2 })
   })
 
-  it('one failure does not stop the next crew, and at most 2 crews are prepared per run', async () => {
+  it('skips crews whose clips are all cached without counting them, so a third call still gets prepared', async () => {
+    const d = deps({
+      events: vi.fn(async () => [ev('a', new Date('2026-11-30T00:10:00Z')), ev('b', new Date('2026-11-30T00:20:00Z')), ev('c', new Date('2026-11-30T00:30:00Z'))]),
+      resolveCrew: async (e) => e.id,
+      inspect: vi.fn(async (_s, _v, _o) => ({ ready: 2, total: 2 })).mockResolvedValueOnce({ ready: 2, total: 2 }).mockResolvedValue({ ready: 0, total: 2 }),
+    })
+    const r = await prepareUpcomingUpdates(d)
+    expect(r.outcomes.map((o) => `${o.crewId}:${o.status}`)).toEqual(['a:skipped', 'b:prepared', 'c:prepared'])
+    expect(d.render).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves and dedupes before the cap: a crew with two events in the window does not use two slots', async () => {
+    const d = deps({
+      events: vi.fn(async () => [ev('a1', new Date('2026-11-30T00:10:00Z')), ev('a2', new Date('2026-11-30T00:12:00Z')), ev('b', new Date('2026-11-30T00:20:00Z')), ev('c', new Date('2026-11-30T00:30:00Z'))]),
+      resolveCrew: async (e) => e.id.replace(/\d$/, ''),
+    })
+    const r = await prepareUpcomingUpdates(d)
+    expect(r.outcomes.map((o) => o.crewId)).toEqual(['a', 'b'])
+    expect(d.render).toHaveBeenCalledTimes(2)
+  })
+
+  it('one failure does not stop the next crew, and at most 2 crews are rendered per run', async () => {
     let n = 0
     const d = deps({
       events: vi.fn(async () => [ev('a', new Date('2026-11-30T00:10:00Z')), ev('b', new Date('2026-11-30T00:20:00Z')), ev('c', new Date('2026-11-30T00:30:00Z'))]),

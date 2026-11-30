@@ -9,8 +9,11 @@ vi.mock('@/app/lib/auth-guards', () => ({ isAdminDiscordId: (...a: unknown[]) =>
 vi.mock('@/app/lib/settings', () => ({ loadSettings: vi.fn(async () => ({ get: (k: string) => (k === 'calls.updatesVoice' ? 'ash' : '') })) }))
 const mayRun = vi.fn()
 vi.mock('@/app/lib/call-updates/command', () => ({ mayRun: (...a: unknown[]) => mayRun(...a) }))
+const findLive = vi.fn()
+vi.mock('@/app/lib/calls/live-state', () => ({ findLiveSessionById: (...a: unknown[]) => findLive(...a) }))
+const eventStart = vi.fn()
 const build = vi.fn()
-vi.mock('@/app/lib/call-updates/sources', () => ({ buildCrewScript: (...a: unknown[]) => build(...a) }))
+vi.mock('@/app/lib/call-updates/sources', () => ({ buildCrewScript: (...a: unknown[]) => build(...a), scheduledStartFor: (...a: unknown[]) => eventStart(...a) }))
 const exists = vi.fn()
 const sign = vi.fn()
 const synth = vi.fn()
@@ -62,6 +65,18 @@ describe('GET /api/calls/updates/preview', () => {
     expect(body).toMatchObject({ kind: 'script', text: 'Hi.\n\nBye.', estSeconds: 20, dropped: ['events'], ready: 0, total: 2, audio: [] })
     expect(build).toHaveBeenCalledWith('ops', expect.anything(), undefined, { seed: 'ops:2026-11-30' })
     expect(synth).not.toHaveBeenCalled()
+  })
+
+  it('for a live call, keys on the scheduled event start (a late start across midnight UTC keeps the event day)', async () => {
+    findLive.mockResolvedValue({ eventId: '123456789012345678', startedAt: new Date('2026-12-01T00:04:00Z') })
+    eventStart.mockResolvedValue(new Date('2026-11-30T23:55:00Z'))
+    const body = await (await GET(get('crew=ops&session=s1&day=2026-12-01'))).json()
+    expect(build).toHaveBeenCalledWith('ops', expect.anything(), undefined, { seed: 'ops:2026-11-30' })
+    expect(body.kind).toBe('script')
+    // an event that is not near the call is ignored: the call's own start counts
+    eventStart.mockResolvedValue(new Date('2026-11-23T23:55:00Z'))
+    await GET(get('crew=ops&session=s1'))
+    expect(build).toHaveBeenLastCalledWith('ops', expect.anything(), undefined, { seed: 'ops:2026-12-01' })
   })
 
   it('links only the clips that are cached', async () => {

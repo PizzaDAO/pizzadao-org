@@ -111,7 +111,7 @@ export const CALL_UPDATES_SETTINGS = {
   'calls.updatesSections': text({
     key: 'calls.updatesSections',
     label: 'Updates: sections and order',
-    help: 'One section per line, in reading order. Allowed: last-call, task-changes, priorities, events, announcements, crew-calls (what the crews did in the past 7 days, on the crews listed below only), schedule (the coming week\'s crew calls, read last). Remove a line to drop that section. The intro and outro always stay.',
+    help: 'One section per line, in reading order. Allowed: last-call, task-changes, priorities, events, announcements, crew-calls (what the crews did in the past 7 days, on the crews listed below only), schedule (the coming week\'s crew calls, read where you list it: put it last to end the updates with it). Remove a line to drop that section. The intro and outro always stay.',
     maxLength: 200,
     multiline: true,
     default: UPDATE_SECTIONS_DEFAULT.join('\n'),
@@ -230,7 +230,7 @@ export const CALL_UPDATES_SETTINGS = {
   'calls.updatesReviewNudgeEnabled': bool({
     key: 'calls.updatesReviewNudgeEnabled',
     label: 'Updates: nudge about calls still in review',
-    help: 'The day before a crew call, when the crew\'s newest call is still in review, posts one reminder in the private capo review channel (discord.callReviewChannelId) and nowhere else: crew, call date, review link, no call content. For the Community Call it also lists the crews with calls in review this week, by name only. Skipped unless that channel is verified private. The CALL_UPDATES_REVIEW_NUDGE_ENABLED env var set to off always wins; on preview deploys only the env var counts.',
+    help: 'The day before a crew call, when the crew\'s newest call is not published yet (in review, held, recorded or processing), posts one reminder in the private capo review channel (discord.callReviewChannelId) and nowhere else: crew, call date, review link, no call content. For the Community Call it also lists the crews with calls in review this week, by name only. Skipped unless that channel is verified private. The CALL_UPDATES_REVIEW_NUDGE_ENABLED env var set to off always wins; on preview deploys only the env var counts.',
     confirmOn: 'Metalhead will remind the capo review channel about calls still in review.',
   }),
   'calls.updatesReviewNudgeLeadHours': int({

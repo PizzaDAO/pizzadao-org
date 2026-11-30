@@ -49,14 +49,15 @@ describe('GET /api/cron/call-agenda', () => {
     nudge.mockRejectedValue(new Error('nudge down'))
     const res = await GET(req())
     expect(prep).toHaveBeenCalledTimes(1)
-    expect(res.status).toBe(500) // the agenda failure is still reported to the cron monitor
+    expect(res.status).toBe(500)
+    expect(await res.json()).toMatchObject({ agenda: { error: true }, nudge: { error: true } })
     vi.clearAllMocks()
     runAgenda.mockResolvedValue({ status: 'ran', outcomes: [] })
     agendaEnabled.mockResolvedValue(true)
     nudge.mockRejectedValue(new Error('nudge down'))
     prep.mockRejectedValue(new Error('prep down'))
     const ok = await GET(req())
-    expect(ok.status).toBe(200)
+    expect(ok.status).toBe(500) // any step that threw makes the run a failure
     expect(await ok.json()).toMatchObject({ nudge: { error: true }, prep: { error: true } })
   })
 })

@@ -8,6 +8,7 @@ import { getCrewMappings, fetchOpenCrewTasksForCrew } from '@/app/lib/crew-mappi
 import { loadPostFilter } from '@/app/lib/calls/post-filters'
 import { DISCORD_ONLY, importedAllowed } from '@/app/lib/calls/imported'
 import { DEFAULT_CALL_VOICE_CHANNEL_ID, fetchUpcomingEvents } from '@/app/lib/call-agenda/run'
+import { normalizeCrewId } from '@/app/lib/crew-id'
 import { resolveCrewForEvent } from '@/app/lib/calls/crew-map'
 import { skipReason } from '@/app/lib/calls/call-skip'
 import { agendaLimits, type ActionItem } from '@/app/lib/call-agenda/rank'
@@ -81,15 +82,29 @@ export async function weekCrewCalls(now: Date): Promise<{ rows: WeekCall[]; impo
   return { rows, importedOk }
 }
 
-/** How many calls of the past 7 days are still in review, after the crew and label rules. A number only. */
-export async function weekPendingCalls(now: Date, filter: Parameters<typeof skipReason>[1]['filter']): Promise<number> {
+/** A Discord scheduled event's start time (any status), or null when it cannot be read. */
+export async function scheduledStartFor(eventId: string, o: { fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv } = {}): Promise<Date | null> {
+  const env = o.env ?? process.env
+  const token = env.DISCORD_BOT_TOKEN?.trim()
+  const guild = env.DISCORD_GUILD_ID?.trim()
+  if (!token || !guild || !/^\d{5,25}$/.test(eventId)) return null
+  const res = await (o.fetchImpl ?? fetch)(`${API}/guilds/${guild}/scheduled-events/${eventId}`, { headers: { Authorization: `Bot ${token}` }, signal: AbortSignal.timeout(4000) })
+  if (!res.ok) return null
+  const raw = (await res.json()) as { scheduled_start_time?: string }
+  const d = raw.scheduled_start_time ? new Date(raw.scheduled_start_time) : null
+  return d && !Number.isNaN(d.getTime()) ? d : null
+}
+
+/** How many calls of the past 7 days are still unpublished, after the crew and label rules, leaving out the current crew. A number only. */
+export async function weekPendingCalls(now: Date, filter: Parameters<typeof skipReason>[1]['filter'], ownCrewId?: string): Promise<number> {
   const importedOk = await importedAllowed('calls.importedRecapPostEnabled')
   const rows = await prisma.callRecording.findMany({
     where: { status: { in: ['IN_REVIEW', 'PROCESSING', 'RECORDED'] }, startedAt: { gte: new Date(now.getTime() - WEEK_MS), lt: now }, ...(importedOk ? {} : DISCORD_ONLY) },
     take: 100,
     select: { id: true, source: true, crewId: true, crewLabel: true, eventName: true, actionItems: true, chapters: true, summary: true, publishedAt: true },
   })
-  return rows.filter((r) => !skipReason(r, { filter, importedOk })).length
+  const own = ownCrewId ? normalizeCrewId(ownCrewId) : ''
+  return rows.filter((r) => !(own && r.crewId && normalizeCrewId(r.crewId) === own) && !skipReason(r, { filter, importedOk })).length
 }
 
 /** Crew calls scheduled in the next 7 days (the call channel's events, resolved to crews). Empty on any Discord failure. */

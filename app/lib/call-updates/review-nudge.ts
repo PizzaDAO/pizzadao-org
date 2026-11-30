@@ -1,6 +1,6 @@
 /**
- * The day-before review nudge (plans/garlic-48812.md, phase 3). When a crew's newest call is still in
- * review shortly before its next call, one reminder goes to the PRIVATE capo review channel: crew, call
+ * The day-before review nudge (plans/garlic-48812.md, phase 3). When a crew's newest call is not
+ * published yet (in review, held, recorded or processing) shortly before its next call, one reminder goes to the PRIVATE capo review channel: crew, call
  * date, the admin review link, and "publish it so Metalhead's updates include it". Nothing from the
  * call itself (no title, summary or items) is ever in the message, nothing is posted anywhere else, and
  * no member is messaged. For a crew in calls.updatesCrewCallsOn (the Community Call) the same post also
@@ -20,6 +20,7 @@ import { defaultCallCardDeps } from '@/app/lib/calls/review-cards'
 import { postDiscordMessage } from '@/app/lib/discord-rest'
 import { SITE_URL } from '@/app/lib/site-url'
 import { normalizeCrewId } from '@/app/lib/crew-id'
+import { isCrewExcluded, loadPostFilter, mentionsBlockedTerm, type PostFilter } from '@/app/lib/calls/post-filters'
 import { parseCrewList } from './crew-calls'
 
 export const NUDGE_KIND = 'review-nudge'
@@ -43,10 +44,12 @@ export interface NudgeDeps {
   now: () => Date
   events: (now: Date, horizonMs: number) => Promise<ScheduledEvent[]>
   crewFor: (event: ScheduledEvent) => Promise<{ id: string; label: string } | null>
-  /** The crew's newest non-rejected call since `since`, with whether it is still in review. */
-  newestCall: (crewId: string, since: Date) => Promise<{ id: string; startedAt: Date; inReview: boolean } | null>
-  /** Calls in review (any crew) since `since`: ids and labels only. */
+  /** The crew's newest non-rejected call since `since`, with whether it is still unpublished (in review, held, recorded or processing). */
+  newestCall: (crewId: string, since: Date) => Promise<{ id: string; startedAt: Date; unpublished: boolean } | null>
+  /** Unpublished, non-rejected calls (any crew) since `since`: ids and labels only. */
   reviewing: (since: Date) => Promise<ReviewCall[]>
+  /** The post filter: the "also" list leaves out excluded crews and blocked terms. Unreadable: no list. */
+  loadFilter: () => Promise<PostFilter>
   channelId: () => Promise<string | null>
   channelIsPrivate: (channelId: string) => Promise<boolean>
   /** True when this run won the claim for the occurrence. */
@@ -71,10 +74,10 @@ export const nudgeLabel = (s: string | null | undefined): string => (s ?? '').re
 export function nudgeMessage(o: { crewLabel: string; startsAt: Date; callId: string; callStartedAt: Date; alsoReviewing: Array<{ label: string; id: string }>; appUrl: string }): string {
   const ts = (d: Date) => `<t:${Math.floor(d.getTime() / 1000)}:D>`
   const lines = [
-    `${nudgeLabel(o.crewLabel)}: next call ${`<t:${Math.floor(o.startsAt.getTime() / 1000)}:F>`}. The last call (${ts(o.callStartedAt)}) is still in review. Publish it so Metalhead's updates include it: ${o.appUrl}/admin/calls/${encodeURIComponent(o.callId)}`,
+    `${nudgeLabel(o.crewLabel)}: next call ${`<t:${Math.floor(o.startsAt.getTime() / 1000)}:F>`}. The last call (${ts(o.callStartedAt)}) has not been published yet. Publish it so Metalhead's updates include it: ${o.appUrl}/admin/calls/${encodeURIComponent(o.callId)}`,
   ]
   if (o.alsoReviewing.length) {
-    lines.push(`Also in review this week: ${[...new Set(o.alsoReviewing.map((c) => nudgeLabel(c.label)).filter(Boolean))].slice(0, 12).join(', ')}.`)
+    lines.push(`Also not published yet this week: ${[...new Set(o.alsoReviewing.map((c) => nudgeLabel(c.label)).filter(Boolean))].slice(0, 12).join(', ')}.`)
   }
   return lines.join('\n').slice(0, 1800)
 }
@@ -98,7 +101,7 @@ export async function runReviewNudge(deps: NudgeDeps = defaultNudgeDeps()): Prom
       if (!crew) continue
       base.crewId = crew.id
       const newest = await deps.newestCall(crew.id, new Date(now.getTime() - NUDGE_LOOKBACK_MS))
-      if (!newest || !newest.inReview) {
+      if (!newest || !newest.unpublished) {
         outcomes.push({ ...base, status: 'not-needed' })
         continue
       }
@@ -110,12 +113,18 @@ export async function runReviewNudge(deps: NudgeDeps = defaultNudgeDeps()): Prom
         outcomes.push({ ...base, status: 'channel-not-private' })
         continue
       }
-      const also = weekly.includes(normalizeCrewId(crew.id))
-        ? (await deps.reviewing(new Date(now.getTime() - NUDGE_WEEK_MS)))
-            .filter((c) => c.id !== newest.id && c.crewId !== crew.id)
+      let also: Array<{ id: string; label: string }> = []
+      if (weekly.includes(normalizeCrewId(crew.id))) {
+        // Fail closed: without the filter the list is left out (the main reminder still goes).
+        const filter = await deps.loadFilter().catch(() => null)
+        if (filter) {
+          also = (await deps.reviewing(new Date(now.getTime() - NUDGE_WEEK_MS)))
+            .filter((c) => c.id !== newest.id && normalizeCrewId(c.crewId) !== normalizeCrewId(crew.id))
+            .filter((c) => !isCrewExcluded({ id: c.crewId, label: c.crewLabel }, filter) && !mentionsBlockedTerm(c.crewLabel ?? '', filter))
             .map((c) => ({ id: c.id, label: c.crewLabel ?? '' }))
             .filter((c) => c.label)
-        : []
+        }
+      }
       if (!(await deps.claim({ eventId: ev.id, startsAt: ev.startsAt, crewId: crew.id, channelId }))) {
         outcomes.push({ ...base, status: 'already-posted' })
         continue
@@ -163,9 +172,10 @@ export function defaultNudgeDeps(env: Record<string, string | undefined> = proce
         orderBy: { startedAt: 'desc' },
         select: { id: true, startedAt: true, status: true },
       })
-      return row ? { id: row.id, startedAt: row.startedAt, inReview: row.status === 'IN_REVIEW' } : null
+      return row ? { id: row.id, startedAt: row.startedAt, unpublished: row.status !== 'PUBLISHED' } : null
     },
-    reviewing: (since) => prisma.callRecording.findMany({ where: { status: 'IN_REVIEW', startedAt: { gte: since } }, orderBy: { startedAt: 'asc' }, take: 50, select: { id: true, crewId: true, crewLabel: true, startedAt: true } }),
+    reviewing: (since) => prisma.callRecording.findMany({ where: { status: { notIn: ['PUBLISHED', 'REJECTED'] }, startedAt: { gte: since } }, orderBy: { startedAt: 'asc' }, take: 50, select: { id: true, crewId: true, crewLabel: true, startedAt: true } }),
+    loadFilter: loadPostFilter,
     channelId: () => savedChannelId('discord.callReviewChannelId'),
     channelIsPrivate: (id) => defaultCallCardDeps.channelIsPrivate(id),
     claim: async (row) => {

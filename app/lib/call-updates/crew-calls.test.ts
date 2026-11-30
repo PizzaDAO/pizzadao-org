@@ -48,7 +48,7 @@ describe('crewCallLines', () => {
   it('one line per crew, with "met again", counts and a cap', () => {
     const two = [row('a'), row('b', { startedAt: new Date(NOW.getTime() - 86_400_000) })]
     expect(crewCallLines(two, opts)).toHaveLength(1)
-    expect(crewCallLines(two, opts)[0]).toContain('They met again later in the week.')
+    expect(crewCallLines(two, opts)[0]).toContain('They met twice this week.')
     const counted = row('a', { actionItems: [{ text: 'x', done: true }, { text: 'y' }] })
     expect(crewCallLines([counted], { ...opts, counts: true })[0]).toContain('2 action items, 1 done.')
     const many = Array.from({ length: 9 }, (_, i) => row(`r${i}`, { crewId: `c${i}`, crewLabel: `Crew ${i}`, startedAt: new Date(NOW.getTime() - (i + 1) * 3_600_000) }))

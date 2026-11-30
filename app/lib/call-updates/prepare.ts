@@ -14,11 +14,11 @@ import { fetchUpcomingEvents, type ScheduledEvent } from '@/app/lib/call-agenda/
 import { getCrewMappings } from '@/app/lib/crew-mappings'
 import { resolveCrewForEvent } from '@/app/lib/calls/crew-map'
 import { buildCrewScript } from './sources'
-import { renderClips, type ClipUrl, type Voice } from './tts'
+import { inspectClips, renderClips, type ClipUrl, type Voice } from './tts'
 import { callDay, scriptSeed, updatesEnabled, voiceFrom } from './run'
 import type { ScriptResult } from './script'
 
-/** Crews prepared per cron run (the route has a 60 s budget); the next run picks up the rest. */
+/** Crews RENDERED per cron run (the route has a 60 s budget); the next run picks up the rest. Crews already cached cost nothing and do not count. */
 export const MAX_PREP_PER_RUN = 2
 
 export interface PrepDeps {
@@ -28,6 +28,8 @@ export interface PrepDeps {
   events: (now: Date, horizonMs: number) => Promise<ScheduledEvent[]>
   resolveCrew: (event: ScheduledEvent) => Promise<string | null>
   build: (crewId: string, settings: Settings, opts: { seed: string }) => Promise<ScriptResult>
+  /** How many of the clips already exist (never synthesizes). */
+  inspect: (sections: Array<{ label: string; text: string }>, voice: Voice, opts: { day: string }) => Promise<{ ready: number; total: number }>
   render: (sections: Array<{ label: string; text: string }>, voice: Voice, opts: { day: string }) => Promise<{ clips: ClipUrl[]; generated: number; cached: number }>
 }
 
@@ -52,6 +54,7 @@ export function defaultPrepDeps(env: Record<string, string | undefined> = proces
       return resolveCrewForEvent(crews.map((c) => ({ id: c.id, label: c.label, event: c.event })), { eventId: e.id, eventName: e.name })?.crewId ?? null
     },
     build: (crewId, settings, opts) => buildCrewScript(crewId, settings, undefined, opts),
+    inspect: (sections, voice, opts) => inspectClips(sections, voice, undefined, opts),
     render: (sections, voice, opts) => renderClips(sections, voice, undefined, opts),
   }
 }
@@ -64,10 +67,13 @@ export async function prepareUpcomingUpdates(deps: PrepDeps = defaultPrepDeps())
 
   const now = deps.now()
   const lead = settings.get('calls.updatesPrepLeadMinutes') * 60_000
-  const events = (await deps.events(now, lead)).slice(0, MAX_PREP_PER_RUN)
+  const events = await deps.events(now, lead)
   const outcomes: PrepOutcome[] = []
   const seen = new Set<string>()
+  let renders = 0
   for (const ev of events) {
+    // Only renders count against the per-run cap: crews already prepared are skipped for free.
+    if (renders >= MAX_PREP_PER_RUN) break
     let crewId = ''
     try {
       crewId = (await deps.resolveCrew(ev)) ?? ''
@@ -79,7 +85,15 @@ export async function prepareUpcomingUpdates(deps: PrepDeps = defaultPrepDeps())
         outcomes.push({ status: 'skipped', crewId, reason: script.reason })
         continue
       }
-      const r = await deps.render(script.sections.map((s) => ({ label: s.key, text: s.lines.join(' ') })), voiceFrom(settings), { day: callDay(ev.startsAt) })
+      const sections = script.sections.map((s) => ({ label: s.key, text: s.lines.join(' ') }))
+      const day = callDay(ev.startsAt)
+      const have = await deps.inspect(sections, voiceFrom(settings), { day }).catch(() => null)
+      if (have && have.total > 0 && have.ready === have.total) {
+        outcomes.push({ status: 'skipped', crewId, reason: 'cached' })
+        continue
+      }
+      renders++
+      const r = await deps.render(sections, voiceFrom(settings), { day })
       console.log(`[call-updates] prepared crew=${crewId} hash=${script.hash} sections=${script.sections.length} generated=${r.generated} cached=${r.cached}`)
       outcomes.push({ status: 'prepared', crewId, hash: script.hash, sections: script.sections.length, generated: r.generated, cached: r.cached })
     } catch (err) {

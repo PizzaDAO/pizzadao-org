@@ -16,7 +16,7 @@ import { prisma } from '@/app/lib/db'
 import { loadSettings, type Settings } from '@/app/lib/settings'
 import { resolveToggle } from '@/app/lib/settings/toggles'
 import { postDiscordMessage } from '@/app/lib/discord-rest'
-import { buildCrewScript } from './sources'
+import { buildCrewScript, scheduledStartFor } from './sources'
 import { renderClips, type ClipUrl, type Voice } from './tts'
 import { defaultSpeaker, type Speaker } from './speaker'
 import type { ScriptResult } from './script'
@@ -83,6 +83,8 @@ export interface RunDeps {
   store: RunStore
   /** One line in the voice channel's chat. Must not throw. */
   announce: (channelId: string, text: string) => Promise<void>
+  /** The call's scheduled start (from its Discord event), when known: the day the pre-render keyed on. */
+  eventStart?: (eventId: string) => Promise<Date | null>
   /** A link post (announcement). Must not throw. Optional so older fakes keep working. */
   chatLink?: (channelId: string, text: string) => Promise<void>
 }
@@ -133,6 +135,23 @@ export async function postChatLink(channelId: string, text: string, env: Record<
   }
 }
 
+/**
+ * Like postChatLink, but says whether it landed: 'ok', 'no-token' (not configured) or 'failed'. Previews
+ * never post ('preview'). The schedule button reports this to the host instead of claiming success.
+ */
+export async function postChatLinkChecked(channelId: string, text: string, env: Record<string, string | undefined> = process.env): Promise<'ok' | 'no-token' | 'preview' | 'failed'> {
+  const botToken = env.DISCORD_BOT_TOKEN?.trim()
+  if (env.VERCEL_ENV !== 'production') return 'preview'
+  if (!botToken) return 'no-token'
+  try {
+    await postDiscordMessage({ kind: 'bot', channelId, botToken }, { content: text, allowed_mentions: { parse: [] } }, { maxAttempts: 1 })
+    return 'ok'
+  } catch (err) {
+    console.error('[call-updates] chat post failed:', err instanceof Error ? err.message : String(err))
+    return 'failed'
+  }
+}
+
 export function defaultRunDeps(env: Record<string, string | undefined> = process.env): RunDeps {
   return {
     settings: loadSettings,
@@ -143,6 +162,7 @@ export function defaultRunDeps(env: Record<string, string | undefined> = process
     store: prismaRunStore,
     announce: (channelId, text) => announceInChannel(channelId, text, env),
     chatLink: (channelId, text) => postChatLink(channelId, text, env),
+    eventStart: scheduledStartFor,
   }
 }
 
@@ -152,6 +172,20 @@ export function voiceFrom(settings: Settings): Voice {
 
 export function updatesEnabled(settings: Settings, env: Record<string, string | undefined>): boolean {
   return resolveToggle('calls.updatesEnabled', settings, env)
+}
+
+/** An event start this close to the call's real start is the same call. */
+const EVENT_MATCH_MS = 12 * 3_600_000
+
+/**
+ * The date a call is keyed on, for the pre-render, the live play and the preview alike: the scheduled
+ * event's start when the call belongs to an event (so a late start across midnight UTC still finds the
+ * pre-rendered clips), else the call's own start.
+ */
+export async function callStartFor(eventId: string | null, startedAt: Date, eventStart?: (eventId: string) => Promise<Date | null>): Promise<Date> {
+  if (!eventId || !eventStart) return startedAt
+  const s = await eventStart(eventId).catch(() => null)
+  return s && Math.abs(s.getTime() - startedAt.getTime()) <= EVENT_MATCH_MS ? s : startedAt
 }
 
 /** The UTC day a call's clips and lead-ins are keyed on: the same value the pre-render uses for the scheduled start. */
@@ -171,8 +205,9 @@ export async function startUpdates(call: CallRef, o: { trigger: 'command' | 'aut
     return skip('preview')
   }
 
-  const day = callDay(call.startedAt)
-  const script = await deps.build(call.crewId, settings, { seed: scriptSeed(call.crewId, call.startedAt) })
+  const keyed = await callStartFor(call.eventId, call.startedAt, deps.eventStart)
+  const day = callDay(keyed)
+  const script = await deps.build(call.crewId, settings, { seed: scriptSeed(call.crewId, keyed) })
   if (script.kind === 'none') return skip(script.reason === 'error' ? 'script-error' : script.reason)
 
   // Claim a slot before any paid work. The claim is atomic, so concurrent requests cannot exceed the cap.

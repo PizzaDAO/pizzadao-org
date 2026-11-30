@@ -23,7 +23,8 @@ function deps(over: Partial<NudgeDeps> = {}): NudgeDeps {
     now: () => NOW,
     events: vi.fn(async () => [ev('e1', 24 * H - 10 * 60_000)]),
     crewFor: async () => ({ id: 'ops', label: 'Ops Crew' }),
-    newestCall: vi.fn(async () => ({ id: 'rec1', startedAt: new Date('2026-11-22T20:00:00Z'), inReview: true })),
+    newestCall: vi.fn(async () => ({ id: 'rec1', startedAt: new Date('2026-11-22T20:00:00Z'), unpublished: true })),
+    loadFilter: async () => ({ excludedCrewIds: [], excludedCrewLabelTerms: [], blockedTerms: [] }),
     reviewing: vi.fn(async () => []),
     channelId: async () => 'review-chan',
     channelIsPrivate: vi.fn(async () => true),
@@ -62,7 +63,7 @@ describe('runReviewNudge', () => {
   })
 
   it('posts nothing when the newest call is published, or there is none', async () => {
-    for (const newest of [{ id: 'r', startedAt: NOW, inReview: false }, null]) {
+    for (const newest of [{ id: 'r', startedAt: NOW, unpublished: false }, null]) {
       const d = deps({ newestCall: vi.fn(async () => newest) })
       expect((await runReviewNudge(d)).outcomes[0].status).toBe('not-needed')
       expect(d.post).not.toHaveBeenCalled()
@@ -105,12 +106,29 @@ describe('runReviewNudge', () => {
     })
     await runReviewNudge(d)
     const content = vi.mocked(d.post).mock.calls[0][1]
-    expect(content).toContain('Also in review this week: Art Crew, Dev Crew.')
+    expect(content).toContain('Also not published yet this week: Art Crew, Dev Crew.')
     expect(content).not.toContain('<@')
     // other crews never get the list
     const other = deps({ reviewing: vi.fn(async () => [{ id: 'x', crewId: 'art', crewLabel: 'Art Crew', startedAt: NOW }]) })
     await runReviewNudge(other)
-    expect(vi.mocked(other.post).mock.calls[0][1]).not.toContain('Also in review')
+    expect(vi.mocked(other.post).mock.calls[0][1]).not.toContain('Also not published yet')
+  })
+
+  it('the also list normalizes crew ids and leaves out excluded crews and blocked terms; no filter means no list', async () => {
+    const rows = [
+      { id: 'own', crewId: 'Community Call', crewLabel: 'Community Call', startedAt: NOW },
+      { id: 'x', crewId: 'hidden', crewLabel: 'Hidden Crew', startedAt: NOW },
+      { id: 'y', crewId: 'art', crewLabel: 'Secret Art', startedAt: NOW },
+      { id: 'z', crewId: 'dev', crewLabel: 'Dev Crew', startedAt: NOW },
+    ]
+    const base = { crewFor: async () => ({ id: 'community_call', label: 'Community Call' }), reviewing: vi.fn(async () => rows) }
+    const d = deps({ ...base, loadFilter: async () => ({ excludedCrewIds: ['hidden'], excludedCrewLabelTerms: [], blockedTerms: ['secret'] }) })
+    await runReviewNudge(d)
+    expect(vi.mocked(d.post).mock.calls[0][1]).toContain('Also not published yet this week: Dev Crew.')
+    const closed = deps({ ...base, loadFilter: async () => { throw new Error('unreadable') } })
+    await runReviewNudge(closed)
+    expect(vi.mocked(closed.post).mock.calls[0][1]).not.toContain('Also')
+    expect(vi.mocked(closed.post)).toHaveBeenCalledTimes(1)
   })
 
   it('the message holds no call content', () => {

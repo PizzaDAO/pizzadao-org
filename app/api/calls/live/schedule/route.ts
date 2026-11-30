@@ -8,7 +8,7 @@ import { findLiveSessionById } from '@/app/lib/calls/live-state'
 import { liveAccess } from '@/app/lib/calls/live-access'
 import { loadPostFilter } from '@/app/lib/calls/post-filters'
 import { normalizeCrewId } from '@/app/lib/crew-id'
-import { updatesEnabled, postChatLink } from '@/app/lib/call-updates/run'
+import { updatesEnabled, postChatLinkChecked } from '@/app/lib/call-updates/run'
 import { weekSchedule } from '@/app/lib/call-updates/sources'
 import { scheduleChatText, scheduleEntries } from '@/app/lib/call-updates/schedule'
 import { withErrorHandling } from '@/app/lib/errors/error-response'
@@ -51,6 +51,9 @@ export const POST = withErrorHandling(async (request: Request) => {
   const entries = scheduleEntries(events, { filter, now, ownCrewId: normalizeCrewId(live.crewId) })
   const text = scheduleChatText(entries, settings.get('calls.updatesCalendarUrl'))
   if (!text) return NextResponse.json({ error: 'empty' }, { status: 409, headers: noStore })
-  await postChatLink(live.channelId, text)
+  // Report the truth: a missing token or a refused post is an error the host sees, never "posted".
+  const posted = await postChatLinkChecked(live.channelId, text)
+  if (posted === 'no-token') return NextResponse.json({ error: 'no-token' }, { status: 503, headers: noStore })
+  if (posted !== 'ok') return NextResponse.json({ error: 'failed' }, { status: 502, headers: noStore })
   return NextResponse.json({ ok: true, calls: entries.length }, { headers: noStore })
 })

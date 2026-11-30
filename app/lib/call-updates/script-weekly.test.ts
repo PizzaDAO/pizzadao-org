@@ -142,6 +142,7 @@ describe('crew-calls section', () => {
     expect(off.kind === 'script' && off.text).not.toContain('being reviewed')
     const on = await buildUpdatesScript('community_call', { ...s, crewCallsPending: true }, deps({ weekCrewCalls: wk([week()]), weekPendingCalls }))
     expect(on.kind === 'script' && on.text).toContain('Two more crew calls are still being reviewed.')
+    expect(weekPendingCalls).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'community_call')
   })
 
   it('excluded crews and blocked titles are filtered', async () => {

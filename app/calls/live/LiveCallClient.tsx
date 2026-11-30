@@ -299,7 +299,7 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
         if (preview.open) return setPreview((p) => ({ ...p, open: false }));
         setPreview({ open: true, state: "busy" });
         try {
-            const res = await fetch(`/api/calls/updates/preview?crew=${encodeURIComponent(crewId ?? "")}&day=${day}`, { cache: "no-store" });
+            const res = await fetch(`/api/calls/updates/preview?crew=${encodeURIComponent(crewId ?? "")}&day=${day}&session=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
             if (!res.ok) throw new Error(String(res.status));
             setPreview({ open: true, state: "idle", data: (await res.json()) as UpdatesPreview });
         } catch {
