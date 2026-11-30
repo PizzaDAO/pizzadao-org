@@ -226,6 +226,14 @@ export const TOGGLES = {
   'crewCall.allowAdHoc': { env: 'CREW_CALL_ALLOW_ADHOC', legacy: ON_WORDS },
   'crewCall.allowCrewMembers': { env: 'CREW_CALL_ALLOW_CREW_MEMBERS', legacy: ON_WORDS },
   'crewCall.pingRole': { env: 'CREW_CALL_PING_ROLE', legacy: ON_WORDS },
+  // Off unless turned on: the hackathon tracker (plans/pepperoni-60431.md). Sources only read and queue candidates; posting needs an approver.
+  'hackathons.enabled': { env: 'HACKATHONS_ENABLED', legacy: ON_WORDS },
+  'hackathons.postEnabled': { env: 'HACKATHON_POST_ENABLED', legacy: ON_WORDS },
+  'hackathons.source.discordEnabled': { env: 'HACKATHON_SOURCE_DISCORD_ENABLED', legacy: ON_WORDS },
+  'hackathons.source.callsEnabled': { env: 'HACKATHON_SOURCE_CALLS_ENABLED', legacy: ON_WORDS },
+  'hackathons.source.telegramEnabled': { env: 'HACKATHON_SOURCE_TELEGRAM_ENABLED', legacy: ON_WORDS },
+  'hackathons.source.ethglobalEnabled': { env: 'HACKATHON_SOURCE_ETHGLOBAL_ENABLED', legacy: ON_WORDS },
+  'hackathons.source.devfolioEnabled': { env: 'HACKATHON_SOURCE_DEVFOLIO_ENABLED', legacy: ON_WORDS },
 } as const satisfies Partial<Record<SettingKey, ToggleDef>>
 
 export type ToggleKey = keyof typeof TOGGLES

@@ -11,6 +11,8 @@ export class TargetError extends Error {}
 // Discord channel types: 0 text, 2 voice, 5 announcement, 13 stage.
 const TEXT_TYPES = new Set([0, 5])
 const VOICE_TYPES = new Set([2, 13])
+// Only settings declared with kind 'forum' may also name a forum (15) channel; every other text setting still refuses one.
+const TEXT_OR_FORUM_TYPES = new Set([0, 5, 15])
 
 /** Throws TargetError when the value names something that is not in the server. No-op for other inputs. */
 export async function checkTargets(key: SettingKey, value: unknown, opts: DiscordOpts = {}): Promise<void> {
@@ -22,8 +24,8 @@ export async function checkTargets(key: SettingKey, value: unknown, opts: Discor
     if (!channels) throw new TargetError('Could not check the channel against the server right now; try again')
     const found = channels.find((c) => c.id === id)
     if (!found) throw new TargetError(`${id} is not a channel in this server`)
-    const ok = (input.kind === 'voice' ? VOICE_TYPES : TEXT_TYPES).has(found.type)
-    if (!ok) throw new TargetError(`#${found.name} is not a ${input.kind === 'voice' ? 'voice' : 'text'} channel`)
+    const allowed = input.kind === 'voice' ? VOICE_TYPES : input.kind === 'forum' ? TEXT_OR_FORUM_TYPES : TEXT_TYPES
+    if (!allowed.has(found.type)) throw new TargetError(`#${found.name} is not a ${input.kind === 'voice' ? 'voice' : input.kind === 'forum' ? 'text or forum' : 'text'} channel`)
     return
   }
   if (input.type === 'role' || input.type === 'roleList') {

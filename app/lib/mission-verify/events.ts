@@ -26,6 +26,8 @@ const EVENT_VERIFIERS: Record<MissionEvent, string[] | null> = {
   vouch_created: ['vouch_given'],
   vouch_received: ['vouch_received'],
   crew_task_done: ['crew_task_done'],
+  // A reviewer confirmed a team's hackathon submission (plans/pepperoni-60431.md).
+  hackathon_submitted: ['hackathon_submitted'],
   // Also the automatic passes that wait (outcome 'locked') until the member reaches the mission's level.
   level_reached: ['rare_pizza_box', 'vouch_received', 'discord_role'],
 }

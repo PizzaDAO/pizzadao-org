@@ -410,6 +410,22 @@ describe('settings registry', () => {
       ['proofOfPizza.itemId', 0],
       ['proofOfPizza.dmOnPurchase', false],
       ['proofOfPizza.siteUrl', 'https://proofof.pizza'],
+      ['hackathons.enabled', false],
+      ['hackathons.postEnabled', false],
+      ['hackathons.source.discordEnabled', false],
+      ['hackathons.source.callsEnabled', false],
+      ['hackathons.source.telegramEnabled', false],
+      ['hackathons.source.ethglobalEnabled', false],
+      ['hackathons.source.devfolioEnabled', false],
+      ['hackathons.watchChannelIds', []],
+      ['hackathons.telegramChannels', ['cryptograntwire']],
+      ['hackathons.rssFeeds', ['https://sovereignsignal.substack.com/feed']],
+      ['hackathons.pingRoleAllowlist', []],
+      ['hackathons.approverCrewId', 'biz_dev'],
+      ['hackathons.model', ''],
+      ['discord.hackathonsChannelId', ''],
+      ['hackathons.maxRolePingsPerWeek', 3],
+      ['hackathons.maxNewCandidatesPerRun', 15],
     ])
   })
 

@@ -1331,7 +1331,7 @@
       "tooMany": "You have reached the submission limit. Please try again later.",
       "generic": "Something went wrong. Please try again.",
       "fileTooLarge": "That file is too big. Max {mb} MB.",
-    "uploadFailed": "Photo upload failed. Please try another image.",
+      "uploadFailed": "Photo upload failed. Please try another image.",
       "network": "Network error, please try again.",
       "pitch": "Please tell us why they should be spotlighted.",
       "nomineeName": "Please enter the nominee's name.",
@@ -3190,5 +3190,29 @@
       "steps": "1. Go to {site}\n2. Upload your receipt and add your wallet\n3. Enter the code in the PizzaDAO code field",
       "outro": "Keep it private. You can always find it in your inventory on {home}."
     }
+  },
+  "hackathons": {
+    "metaTitle": "Hackathons",
+    "metaDescription": "Upcoming hackathons the PizzaDAO community is tracking.",
+    "overline": "Build",
+    "title": "Hackathons",
+    "dek": "Hackathons the PizzaDAO community is watching. Pick one and build.",
+    "upcoming": "Upcoming",
+    "past": "Past",
+    "none": "No hackathons are listed right now. Check back soon.",
+    "unavailable": "The list is unavailable. Please try again in a moment.",
+    "by": "by {organizer}",
+    "dateRange": "{start} to {end}",
+    "datesTba": "Dates to be announced",
+    "online": "Online",
+    "submitBy": "Submit by {date}",
+    "starts": "Starts",
+    "ends": "Ends",
+    "registrationCloses": "Registration closes",
+    "submissionsClose": "Submissions close",
+    "where": "Where",
+    "prize": "Prize",
+    "eventPage": "Open the event page",
+    "back": "All hackathons"
   }
 }

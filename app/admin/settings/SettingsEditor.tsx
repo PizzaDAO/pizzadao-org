@@ -76,7 +76,7 @@ interface SettingView {
         | { type: "int"; min: number; max: number; unit?: string }
         | { type: "bool" }
         | { type: "roleIncome" }
-        | { type: "channel"; kind: "text" | "voice" }
+        | { type: "channel"; kind: "text" | "voice" | "forum" }
         | { type: "role" }
         | { type: "roleList" }
         | { type: "text"; maxLength: number; multiline?: boolean; placeholder?: string }
