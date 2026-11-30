@@ -41,4 +41,9 @@ describe('emitMissionEvent -> which verifiers re-run', () => {
     await emitMissionEvent('d1', 'vouch_created')
     expect(runVerifiers).toHaveBeenCalledWith('d1', { trigger: 'event', verifierKeys: ['vouch_given'] })
   })
+
+  it('a confirmed hackathon submission re-checks only the hackathon_submitted mission', async () => {
+    await emitMissionEvent('d1', 'hackathon_submitted')
+    expect(runVerifiers).toHaveBeenCalledWith('d1', { trigger: 'event', verifierKeys: ['hackathon_submitted'] })
+  })
 })

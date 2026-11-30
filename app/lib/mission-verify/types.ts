@@ -13,7 +13,7 @@
 export type Trigger = 'on_demand' | 'discord' | 'event' | 'submit' | 'cron' | 'backfill'
 
 /** Events that re-run the verifiers for one member (route hooks). */
-export type MissionEvent = 'x_linked' | 'wallet_connected' | 'crew_joined' | 'attendance_synced' | 'referral_created' | 'vouch_created' | 'vouch_received' | 'level_reached' | 'crew_task_done'
+export type MissionEvent = 'x_linked' | 'wallet_connected' | 'crew_joined' | 'attendance_synced' | 'referral_created' | 'vouch_created' | 'vouch_received' | 'level_reached' | 'crew_task_done' | 'hackathon_submitted'
 
 export interface VerifyCtx {
   discordId: string
@@ -156,6 +156,7 @@ export type ActivityKind =
   | 'job_completed'
   | 'article_published'
   | 'buddy_completed'
+  | 'hackathon_submitted'
 
 export interface CrewTaskDoneRow {
   taskId: string

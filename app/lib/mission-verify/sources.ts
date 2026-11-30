@@ -62,6 +62,8 @@ export const defaultSources: VerifierSources = {
         return prisma.article.count({ where: { authorId: discordId, status: 'PUBLISHED' } })
       case 'buddy_completed':
         return prisma.buddyPair.count({ where: { buddyDiscordId: discordId, status: 'COMPLETED' } })
+      case 'hackathon_submitted':
+        return prisma.hackathonTeamMember.count({ where: { discordId, status: 'ACTIVE', team: { confirmedAt: { not: null }, submittedAt: { not: null } } } })
     }
   },
 

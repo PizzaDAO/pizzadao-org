@@ -1,0 +1,11 @@
+{
+  "hits": {
+    "total": { "value": 4 },
+    "hits": [
+      { "_source": { "uuid": "aaa111", "name": "Example Onchain Build Week", "slug": "example-onchain", "tagline": "Ship an onchain app on Ethereum in a week", "type": "HACKATHON", "starts_at": "2027-02-10T04:00:00+00:00", "ends_at": "2027-02-17T12:00:00+00:00", "is_online": true, "city": null, "state": null, "country": null, "location": null, "themes": [{ "name": "DeFi" }, "AI Agents"], "prizes": [{ "name": "Pool", "desc": "$25,000 total", "is_sponsor_prize": false }], "hackathon_setting": { "subdomain": "example-onchain", "reg_ends_at": "2027-02-05T18:29:00+00:00" } } },
+      { "_source": { "uuid": "bbb222", "name": "Campus Robotics Day", "slug": "campus-robotics", "tagline": "Robots for students", "type": "HACKATHON", "starts_at": "2027-03-01T04:00:00+00:00", "ends_at": "2027-03-02T12:00:00+00:00", "is_online": false, "city": "Springfield", "state": "IL", "country": "USA", "themes": [], "prizes": [], "hackathon_setting": { "subdomain": "campus-robotics", "reg_ends_at": null } } },
+      { "_source": { "uuid": "ccc333", "name": "Old Blockchain Jam", "slug": "old-blockchain-jam", "tagline": "A past blockchain event", "type": "HACKATHON", "starts_at": "2026-01-01T04:00:00+00:00", "ends_at": "2026-01-03T12:00:00+00:00", "is_online": true, "themes": [], "prizes": [], "hackathon_setting": { "subdomain": "old-blockchain-jam" } } },
+      { "_source": { "uuid": "ddd444", "name": "Crypto Meetup Series", "slug": "crypto-meetup", "tagline": "Monthly crypto meetup", "type": "MEETUP", "starts_at": "2027-02-20T04:00:00+00:00", "ends_at": "2027-02-20T08:00:00+00:00", "themes": [], "prizes": [], "hackathon_setting": { "subdomain": "crypto-meetup" } } }
+    ]
+  }
+}

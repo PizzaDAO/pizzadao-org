@@ -9,6 +9,7 @@
  *   bounty_or_job     completed a bounty, or was paid for a job
  *   article_published a published Article
  *   buddy_completed   a COMPLETED buddy pairing, as the buddy
+ *   hackathon_submitted  on a team whose hackathon submission a reviewer confirmed
  *   social_linked     a Telegram or Farcaster account linked (not X: that is level 1)
  *   crew_task_done    led a crew task that a lead of that crew (or an admin) moved to Done (L3.2)
  *
@@ -130,6 +131,19 @@ export const buddyCompleted = counting({
   hint: 'Be a buddy: get paired with a trainee and help them reach the finishing level.',
 })
 
+/**
+ * "Hack with PizzaDAO": the member is on a team whose hackathon submission a reviewer confirmed
+ * (HackathonTeam.confirmedAt). One live team per member per hackathon, so the count is the number of
+ * different hackathons. Nothing a member can set themselves counts.
+ */
+export const hackathonSubmitted = counting({
+  key: 'hackathon_submitted',
+  kind: 'hackathon_submitted',
+  defaultMin: 1,
+  noun: 'confirmed hackathon submissions',
+  hint: 'Build a project with a PizzaDAO team for a hackathon and submit it. A reviewer confirms the submission.',
+})
+
 const SOCIAL_PLATFORMS = ['telegram', 'farcaster'] as const
 
 export const socialLinked: Verifier<{ platforms: string[] }> = {
@@ -208,6 +222,7 @@ export const crewTaskDone: Verifier<{ min: number }> = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const ACTIVITY_VERIFIERS: Array<Verifier<any>> = [
   buddyCompleted,
+  hackathonSubmitted,
   pizzeriaCheckin,
   passportStamps,
   spotlightFeatured,

@@ -17,6 +17,7 @@ Imported from the project Google Sheet on 2026-10-04; this file is now the sourc
 | neapolitan-96018 | Crew page with start crew call button | review | P2 |  | Snax | crews | plans/neapolitan-96018.md | #466 | moved back from Done 2026-11-14: no evidence it shipped |
 | discord-guild-channels-timeout | Discord: GET /guilds/{id}/channels times out in prod | review | P2 |  |  |  |  | #460 | found in plans/diavola-24729.md: GET /guilds/{id}/channels times out in prod; blanks public channel names on profiles and recaps |
 | garlic-48812 | Metalhead's call updates are current and cover the week (honest last call, crew calls this week, calendar button, review nudge, pre-rendered audio and preview) | review | P2 |  | Snax | crews | plans/garlic-48812.md | #482 | everything off by default behind settings; adds one table (CallUpdatesNotice), migration NOT applied to prod |
+| pepperoni-60431 | Hackathon tracker: Metalhead and pizzadao.org find hackathons (Discord, calls, CryptoGrantWire, ETHGlobal, Devfolio), the biz_dev crew approves them, approved ones post to Discord and become a mission | review | P2 |  | Snax |  | plans/pepperoni-60431.md | PR pending | core only (store, sources, review queue, Discord posting, mission); everything off by default; migration 20270109090000_hackathons NOT applied to prod; team forming and submissions follow |
 
 ## Done
 
