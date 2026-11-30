@@ -23,6 +23,7 @@ interface Row {
   tweetId: string;
   imageUrl: string;
   defaultCrop: Crop;
+  redraw: boolean;
   candidates: Candidate[];
 }
 
@@ -65,6 +66,26 @@ function RowCard({ row }: { row: Row }) {
       setBusy(false);
     }
   };
+
+  if (row.redraw) {
+    const q = exact[0]?.memberId ?? row.name;
+    return (
+      <li className="grid gap-3 rounded-[16px] border border-foreground/15 p-3 md:grid-cols-[auto_1fr]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={row.imageUrl} alt="" loading="lazy" className="aspect-square w-32 rounded object-cover" style={{ objectPosition: "50% 0%" }} />
+        <div className="grid content-start gap-2">
+          <p className="m-0 font-semibold">
+            {row.name} <span className="font-normal text-foreground/60">@{row.handle}</span>
+          </p>
+          <p className="m-0 text-sm text-foreground/70">This image shows a weapon, so it is not imported.</p>
+          <p className="m-0 flex flex-wrap items-center gap-3">
+            <span className="rounded-full border border-foreground/30 px-3 py-1 text-sm font-semibold">Redraw gun-free</span>
+            <a href={`/admin/pfp-members?q=${encodeURIComponent(q)}`} className="text-sm underline">Draw it in PFP members</a>
+          </p>
+        </div>
+      </li>
+    );
+  }
 
   return (
     <li className="grid gap-3 rounded-[16px] border border-foreground/15 p-3 md:grid-cols-[auto_1fr]">

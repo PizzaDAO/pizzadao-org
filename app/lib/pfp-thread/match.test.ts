@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { matchEntry, normalizeName, normalizeHandle, type MatchData } from './match'
 import { THREAD_MANIFEST } from './manifest'
-import { cropThreadImage, isThreadImageUrl } from './image'
+import { cropThreadImage, fetchThreadImage, isThreadImageUrl } from './image'
 import sharp from 'sharp'
 
 const data = (o: Partial<MatchData> = {}): MatchData => ({ members: [], xAccounts: [], socials: [], ...o })
@@ -65,6 +65,9 @@ describe('thread manifest and image helpers', () => {
     expect(THREAD_MANIFEST).toHaveLength(24)
     expect(new Set(THREAD_MANIFEST.map((t) => t.tweetId)).size).toBe(24)
   })
+  it('marks exactly the weapon images as redraw', () => {
+    expect(THREAD_MANIFEST.filter((t) => t.redraw).map((t) => t.name).sort()).toEqual(['Enforcer Sardines Bufalino', 'Jalapeño Pesci', 'Queso De Palma'])
+  })
   it('allows pbs.twimg.com only', () => {
     expect(isThreadImageUrl('https://pbs.twimg.com/media/x.jpg?name=orig')).toBe(true)
     expect(isThreadImageUrl('http://pbs.twimg.com/media/x.jpg')).toBe(false)
@@ -83,5 +86,19 @@ describe('thread manifest and image helpers', () => {
     }
     expect((await px('top'))[0]).toBeGreaterThan(200) // red near the bottom of a top-anchored square
     expect((await px('bottom'))[1]).toBeGreaterThan(200) // blue strip is in view
+  })
+})
+
+describe('fetchThreadImage size cap', () => {
+  const stream = (chunks: Uint8Array[]) =>
+    new Response(new ReadableStream({ start(c) { chunks.forEach((x) => c.enqueue(x)); c.close() } }), { status: 200 })
+  it('refuses a body over 10 MB even without a content-length', async () => {
+    const big = new Uint8Array(6 * 1024 * 1024).fill(1)
+    await expect(fetchThreadImage('https://pbs.twimg.com/media/x.jpg', (async () => stream([big, big])) as unknown as typeof fetch)).rejects.toThrow(/too large/)
+  })
+  it('returns a small image', async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#fff' } }).png().toBuffer()
+    const out = await fetchThreadImage('https://pbs.twimg.com/media/x.jpg', (async () => stream([new Uint8Array(png)])) as unknown as typeof fetch)
+    expect(out.length).toBe(png.length)
   })
 })

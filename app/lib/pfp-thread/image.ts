@@ -26,8 +26,23 @@ export async function fetchThreadImage(url: string, fetchImpl: typeof fetch = fe
   const res = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) })
   if (!res.ok) throw new ValidationError('Could not load the thread image', 'tweetId')
   if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) throw new ValidationError('Image too large', 'tweetId')
-  const buf = Buffer.from(await res.arrayBuffer())
-  if (buf.length === 0 || buf.length > MAX_BYTES) throw new ValidationError('Could not load the thread image', 'tweetId')
+  // Stream with a hard cap: a missing or lying content-length cannot make us buffer more.
+  const reader = res.body?.getReader()
+  if (!reader) throw new ValidationError('Could not load the thread image', 'tweetId')
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.length
+    if (total > MAX_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      throw new ValidationError('Image too large', 'tweetId')
+    }
+    chunks.push(value)
+  }
+  const buf = Buffer.concat(chunks)
+  if (buf.length === 0) throw new ValidationError('Could not load the thread image', 'tweetId')
   if (!sniffImageType(new Uint8Array(buf.subarray(0, 12)))) throw new ValidationError('Unsupported image type', 'tweetId')
   return buf
 }

@@ -19,7 +19,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function AdminPfpMembersPage() {
+export default async function AdminPfpMembersPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
+  const sp = await searchParams;
+  const initialQuery = (Array.isArray(sp.q) ? sp.q[0] : sp.q)?.slice(0, 60) ?? "";
   const session = await getSession();
   const allowed = session?.discordId ? await isDreadPizzaRoberts(session.discordId) : false;
 
@@ -49,7 +51,7 @@ export default async function AdminPfpMembersPage() {
             Members with no picture of their own. Filter by a call or the last N days, or search a name to redraw someone who already has one. Draw portrait spends OpenAI credit (up to 40 a day, up to 5 per member); look at it, then Set as PFP. Drawing and setting only work on production.
           </p>
         </header>
-        <PfpMembersAdmin />
+        <PfpMembersAdmin initialQuery={initialQuery} />
       </div>
     </main>
   );

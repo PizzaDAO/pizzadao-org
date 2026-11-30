@@ -29,6 +29,7 @@ export const POST = pfpAdminRoute(async (req, session) => {
   const b = await jsonBody(req)
   const entry = findThreadEntry(b.tweetId)
   if (!entry) throw new ValidationError('Unknown thread post', 'tweetId')
+  if (entry.redraw) throw new ValidationError('This image shows a weapon and is never imported. Draw a gun-free portrait in /admin/pfp-members.', 'tweetId')
   const memberId = typeof b.memberId === 'string' ? b.memberId.trim() : ''
   if (!memberId || memberId.length > 40 || !/^[A-Za-z0-9_-]+$/.test(memberId)) throw new ValidationError('memberId is required', 'memberId')
   if (b.crop !== undefined && !(THREAD_CROPS as readonly unknown[]).includes(b.crop)) throw new ValidationError('Unknown crop', 'crop')
@@ -40,8 +41,10 @@ export const POST = pfpAdminRoute(async (req, session) => {
   const member = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, discordId: true, mergedInto: true } })
   if (!member || member.mergedInto) throw new NotFoundError('Member not found')
 
-  const existing = await prisma.memberPfp.findUnique({ where: { memberId }, select: { composedUrl: true, baseUrl: true } })
-  const sameImage = !!existing?.baseUrl?.includes(`xthread-${entry.tweetId}`)
+  const existing = await prisma.memberPfp.findUnique({ where: { memberId }, select: { composedUrl: true, baseUrl: true, layers: true } })
+  // Re-running the same image is idempotent only while nothing was added on top (a layered PFP needs Replace).
+  const hasLayers = Array.isArray(existing?.layers) && existing.layers.length > 0
+  const sameImage = !!existing?.baseUrl?.includes(`xthread-${entry.tweetId}`) && !hasLayers
   if (existing?.composedUrl && !sameImage && !replace) {
     throw new ConflictError('This member already has their own PFP. Tick Replace to overwrite it.')
   }

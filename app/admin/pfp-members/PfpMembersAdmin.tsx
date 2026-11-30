@@ -19,6 +19,7 @@ function MemberRow({ m }: { m: Member }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [current, setCurrent] = useState(m.currentUrl);
+  const [own, setOwn] = useState(m.hasOwnPfp);
 
   const draw = async () => {
     setBusy("draw");
@@ -34,12 +35,13 @@ function MemberRow({ m }: { m: Member }) {
     }
   };
   const setPfp = async (p: Portrait) => {
-    if (m.hasOwnPfp && !window.confirm(`${m.name} already has their own PFP. Replace it with this portrait?`)) return;
+    if (own && !window.confirm(`${m.name} already has their own PFP. Replace it with this portrait?`)) return;
     setBusy(p.id);
     setMsg(null);
     try {
-      const r = await api("/api/admin/pfp-members/set", post({ memberId: m.memberId, portraitId: p.id }));
+      const r = await api("/api/admin/pfp-members/set", post({ memberId: m.memberId, portraitId: p.id, replace: own }));
       setCurrent(r.composedUrl);
+      setOwn(true);
       setMsg({ ok: true, text: "PFP set." });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : "Failed" });
@@ -79,11 +81,11 @@ function MemberRow({ m }: { m: Member }) {
   );
 }
 
-export function PfpMembersAdmin() {
+export function PfpMembersAdmin({ initialQuery = "" }: { initialQuery?: string }) {
   const [calls, setCalls] = useState<Call[]>([]);
   const [callId, setCallId] = useState("");
   const [days, setDays] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -112,15 +114,16 @@ export function PfpMembersAdmin() {
       try {
         const r = await api("/api/admin/pfp-members");
         setCalls(r.calls);
-        const first = r.calls[0]?.id ?? "";
+        const first = initialQuery ? "" : (r.calls[0]?.id ?? "");
         setCallId(first);
-        if (first) await load({ callId: first, days: "", q: "" });
+        if (initialQuery) await load({ callId: "", days: "", q: initialQuery });
+        else if (first) await load({ callId: first, days: "", q: "" });
         else setMembers([]);
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load");
       }
     })();
-  }, [load]);
+  }, [load, initialQuery]);
 
   return (
     <div className="grid gap-4">

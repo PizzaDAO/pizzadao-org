@@ -18,6 +18,8 @@ export interface ThreadRow {
   tweetId: string
   imageUrl: string
   defaultCrop: ThreadCrop
+  /** Shows a weapon: no Set button, redraw gun-free in /admin/pfp-members. */
+  redraw: boolean
   candidates: Array<Candidate & { currentPfp: CurrentPfp; hasThisImage: boolean }>
 }
 
@@ -44,6 +46,7 @@ export async function loadThreadRows(): Promise<ThreadRow[]> {
     tweetId: entry.tweetId,
     imageUrl: threadImageUrl(entry),
     defaultCrop: entry.crop,
+    redraw: !!entry.redraw,
     candidates: candidates.map((c) => {
       const row = composed.get(c.memberId)
       const url = urls[c.memberId] ?? DEFAULT_PFP_URL

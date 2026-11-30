@@ -265,7 +265,7 @@ function CardBody({ card }: { card: MemberCard }) {
             <span className="flex items-center gap-3">
                 <Image src={pfpOrDefault(card.pfpUrl)} alt={card.pfpUrl ? "" : DEFAULT_PFP_ALT} width={72} height={72} unoptimized={!isOptimizableImage(pfpOrDefault(card.pfpUrl))} className="h-[72px] w-[72px] shrink-0 rounded-full bg-[#E8C48E] object-cover" />
                 <span className="min-w-0">
-                    <span title={card.name} className="block line-clamp-2 break-words font-semibold leading-tight [overflow-wrap:anywhere]">{card.name}</span>
+                    <span title={card.name} className="line-clamp-2 break-words font-semibold leading-tight [overflow-wrap:anywhere]">{card.name}</span>
                     {meta.length > 0 && <span className="block break-words text-xs text-foreground/65">{meta.join(" · ")}</span>}
                 </span>
             </span>

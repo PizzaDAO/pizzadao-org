@@ -16,7 +16,7 @@ export const POST = pfpAdminRoute(async (req, session) => {
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(memberId)) throw new ValidationError('memberId is required', 'memberId')
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(portraitId)) throw new ValidationError('portraitId is required', 'portraitId')
   if (isNonProductionDeploy()) throw new ForbiddenError('Setting PFPs is only allowed on production (previews share its database)')
-  const r = await setPortraitAsPfp(memberId, portraitId)
+  const r = await setPortraitAsPfp(memberId, portraitId, b.replace === true)
   console.info('[pfp-members] set portrait as pfp', { memberId, portraitId, admin: session.discordId })
   return { ok: true, ...r }
 })

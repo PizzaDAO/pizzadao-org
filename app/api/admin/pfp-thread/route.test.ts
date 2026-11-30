@@ -89,8 +89,23 @@ describe('/api/admin/pfp-thread', () => {
   })
 
   it('re-running the same image needs no replace (idempotent)', async () => {
-    pfpFind.mockResolvedValue({ composedUrl: 'https://blob/c.webp', baseUrl: `https://blob/pfp-base/5/xthread-${TWEET}.png` })
+    pfpFind.mockResolvedValue({ composedUrl: 'https://blob/c.webp', baseUrl: `https://blob/pfp-base/5/xthread-${TWEET}.png`, layers: [] })
     expect((await POST(req('POST', { tweetId: TWEET, memberId: '5' }))).status).toBe(200)
+  })
+
+  it('the same image with layers on top needs Replace, like any own PFP', async () => {
+    pfpFind.mockResolvedValue({ composedUrl: 'https://blob/c.webp', baseUrl: `https://blob/pfp-base/5/xthread-${TWEET}.png`, layers: [{ assetId: 1 }] })
+    expect((await POST(req('POST', { tweetId: TWEET, memberId: '5' }))).status).toBe(409)
+    expect((await POST(req('POST', { tweetId: TWEET, memberId: '5', replace: true }))).status).toBe(200)
+  })
+
+  it('refuses rows whose image shows a weapon, even with replace', async () => {
+    for (const tweetId of ['1965145109126881406', '1965165738714693882', '1975648495395578228']) {
+      const res = await POST(req('POST', { tweetId, memberId: '5', replace: true }))
+      expect(res.status).toBe(400)
+    }
+    expect(put).not.toHaveBeenCalled()
+    expect(compose).not.toHaveBeenCalled()
   })
 
   it('404 for a missing or merged member', async () => {

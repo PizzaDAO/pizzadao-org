@@ -14,7 +14,7 @@ const SYSTEM =
   "bomb or explosive, or an object clearly shaped like one. Pizza cutters, rolling pins, cigars, kitchen tools and food are NOT weapons.";
 
 /** true: a weapon is visible; false: none; null: the check could not run. */
-export async function containsWeapon(bytes: Uint8Array): Promise<boolean | null> {
+export async function containsWeapon(bytes: Uint8Array, budgetMs = 30_000): Promise<boolean | null> {
   try {
     const configured = (await getSetting("portrait.weaponCheckModel")).trim();
     const out = await generateStructured({
@@ -23,7 +23,7 @@ export async function containsWeapon(bytes: Uint8Array): Promise<boolean | null>
       prompt: "Does this image show any weapon? Set weapon true or false, and say in a few words what it is if true.",
       model: configured || DEFAULT_WEAPON_CHECK_MODEL,
       label: "portrait-weapon-check",
-      budgetMs: 30_000,
+      budgetMs,
       images: [bytes],
     });
     return out.weapon;

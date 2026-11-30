@@ -12,8 +12,12 @@ import { normalizePortrait } from "./postprocess";
 import { containsWeapon } from "./weapon-check";
 
 export const PORTRAIT_TIMEOUT_MS = 45_000;
-/** No weapon redraw once this much time has passed (the route allows 150s). */
-export const WEAPON_RETRY_DEADLINE_MS = 90_000;
+/**
+ * No weapon redraw once this much time has passed. Worst case: 60s + a 45s redraw + a check still fits in the
+ * route's 150s maxDuration; the second check only gets the time left under WEAPON_TOTAL_MS.
+ */
+export const WEAPON_RETRY_DEADLINE_MS = 60_000;
+export const WEAPON_TOTAL_MS = 140_000;
 /** Style references: committed under public/pfp-style (see its README), three random ones per draw. */
 export const STYLE_REF_POOL = 8;
 export const STYLE_REF_COUNT = 3;
@@ -136,7 +140,7 @@ export async function generatePortrait(
         console.warn("[mafia-portrait] weapon spotted, redrawing once", { reason: "weapon" });
         if (Date.now() - started > WEAPON_RETRY_DEADLINE_MS) throw new PortraitUnavailable("weapon");
         bytes = await normalizePortrait((await draw(prompt + WEAPON_RETRY_NOTE)).bytes);
-        weapon = await containsWeapon(bytes);
+        weapon = await containsWeapon(bytes, Math.min(30_000, WEAPON_TOTAL_MS - (Date.now() - started)));
         if (weapon === true) {
           console.warn("[mafia-portrait] weapon spotted again, giving up", { reason: "weapon" });
           throw new PortraitUnavailable("weapon");

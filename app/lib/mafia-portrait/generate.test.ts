@@ -15,7 +15,7 @@ vi.mock("@/app/lib/settings/toggles", () => ({
 const normalize = vi.fn(async (b: Uint8Array) => Buffer.from(b));
 vi.mock("./postprocess", () => ({ normalizePortrait: (b: Uint8Array) => normalize(b) }));
 const containsWeapon = vi.fn();
-vi.mock("./weapon-check", () => ({ containsWeapon: (b: Uint8Array) => containsWeapon(b) }));
+vi.mock("./weapon-check", () => ({ containsWeapon: (b: Uint8Array, ms?: number) => containsWeapon(b, ms) }));
 vi.mock("@/app/lib/blob-image-upload", () => ({ uploadImageToBlob: (...a: unknown[]) => upload(...a) }));
 
 import { PortraitUnavailable, generatePortrait, pickRefNumbers } from "./generate";
@@ -114,6 +114,30 @@ describe("generatePortrait", () => {
     expect(err.message).toBe("weapon");
     expect(generateImage).toHaveBeenCalledTimes(2);
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("gives up on the redraw after 60s, and gives the second check only the time left", async () => {
+    flags.weapon = true;
+    generateImage.mockResolvedValue({ image: { uint8Array: new Uint8Array([1]), mediaType: "image/webp" } });
+    upload.mockResolvedValue({ url: "u" });
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    containsWeapon.mockImplementationOnce(async () => { now += 61_000; return true; });
+    const err = await generatePortrait({ name: "A" }).catch((e) => e);
+    expect(err.message).toBe("weapon");
+    expect(generateImage).toHaveBeenCalledTimes(1);
+
+    generateImage.mockClear();
+    containsWeapon.mockReset();
+    now = 1_000_000;
+    containsWeapon.mockImplementationOnce(async () => { now += 25_000; return true; });
+    containsWeapon.mockImplementationOnce(async () => false);
+    generateImage.mockImplementation(async () => { now += 30_000; return { image: { uint8Array: new Uint8Array([1]), mediaType: "image/webp" } }; });
+    await generatePortrait({ name: "A" });
+    expect(containsWeapon.mock.calls[1][1]).toBeGreaterThan(0);
+    expect(containsWeapon.mock.calls[1][1]).toBeLessThanOrEqual(30_000);
+    expect(generateImage).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
   });
 
   it("fails open: a null weapon check serves the portrait with no redraw", async () => {

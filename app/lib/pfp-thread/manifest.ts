@@ -19,20 +19,23 @@ export interface ThreadEntry {
   /** pbs.twimg.com media id; the file is https://pbs.twimg.com/media/<mediaId>.jpg?name=orig */
   mediaId: string
   crop: ThreadCrop
+  /** The image shows a weapon: never imported as a PFP. A gun-free portrait is drawn in /admin/pfp-members instead. */
+  redraw?: boolean
 }
 
 export const THREAD_URL = 'https://x.com/PizzaDAOCrew/status/1965145109126881406'
 
-const e = (name: string, handle: string, tweetId: string, mediaId: string, crop: ThreadCrop = 'top'): ThreadEntry => ({
+const e = (name: string, handle: string, tweetId: string, mediaId: string, crop: ThreadCrop = 'top', redraw = false): ThreadEntry => ({
   name,
   handle,
   tweetId,
   mediaId,
   crop,
+  ...(redraw ? { redraw: true } : {}),
 })
 
 export const THREAD_MANIFEST: readonly ThreadEntry[] = [
-  e('Enforcer Sardines Bufalino', 'LoBo_301', '1965145109126881406', 'G0WY56ZWMAAJK_m'),
+  e('Enforcer Sardines Bufalino', 'LoBo_301', '1965145109126881406', 'G0WY56ZWMAAJK_m', 'top', true), // revolver
   e('Don Malbec', 'DonMalbecc', '1965145220850614544', 'G0WZIwiWUAAsUO8'),
   e('Don Snausages', 'ShaunoftheSmith', '1965145407337742587', 'G0WZSpBXsAAX8FH'),
   e('Don Diablo', 'WilliamTong', '1965145521187905540', 'G0WZaHbWwAEinpm', 'center'),
@@ -51,9 +54,9 @@ export const THREAD_MANIFEST: readonly ThreadEntry[] = [
   e('Margherita Ford Coppola', 'BTCXsweden', '1965149146421313643', 'G0Wb0BUW0AAqBay'),
   e('Meatballs De Niro', 'OscarsVista', '1965151263924125987', 'G0WeipCWQAAko-_', 'center'),
   e('Don Menta-Jengibre', 'MentaJengibre2', '1965152637550285071', 'G0Wfv5gXoAAFnY3'),
-  e('Queso De Palma', 'CheddarQueso3D', '1965165738714693882', 'G0WrzNHXwAAMTpG', 'center'),
+  e('Queso De Palma', 'CheddarQueso3D', '1965165738714693882', 'G0WrzNHXwAAMTpG', 'center', true), // revolver
   e('Anchovies Montana', 'pnsibanda', '1965524930076070120', 'G0byb-tXoAAPmLh', 'below-title'),
-  e('Jalapeño Pesci', 'C_R_X_S_S', '1975648495395578228', 'G2rpm8cWEAAj3fT'),
+  e('Jalapeño Pesci', 'C_R_X_S_S', '1975648495395578228', 'G2rpm8cWEAAj3fT', 'top', true), // rocket
   e('Pineapple Liotta Jr.', 'RussLive215', '1987614691850608846', 'G5Vs8NSW8AA0Swo', 'center'),
   // Smoky Brasco's post is separate: https://x.com/Smoke_theArtist/status/1965537483812491692
   e('Smoky Brasco', 'Smoke_theArtist', '1965537483812491692', 'G0b97O7XQAA3JrE', 'center'),
