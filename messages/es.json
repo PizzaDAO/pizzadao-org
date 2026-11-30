@@ -1220,6 +1220,12 @@
       "pollShowNow": "Mostrar resultados",
       "pollHideNow": "Ocultar resultados",
       "pollBy": "Encuesta de {name}",
+      "songVoteLabel": "Votación de canción",
+      "songVoteNowPlaying": "sonando ahora",
+      "songVoteResultsHidden": "Los resultados aparecen cuando termina la ronda.",
+      "songVoteOnlyInCall": "Solo pueden votar las personas en la llamada.",
+      "songVoteClosesIn": "Cierra en {seconds}s",
+      "songVoteClosed": "Votación cerrada",
       "errors": {
         "too-short": "Esa pregunta es demasiado corta.",
         "too-long": "Las preguntas pueden tener hasta 280 caracteres.",
@@ -1228,6 +1234,9 @@
         "not-live": "La llamada ya no está en vivo.",
         "forbidden": "Solo los anfitriones pueden hacer eso.",
         "another-open": "Cierra primero la encuesta abierta.",
+        "not-in-call": "Únete al canal de voz de la llamada para votar.",
+        "closed": "Esta votación ya cerró.",
+        "song-vote": "Las votaciones de canciones funcionan solas.",
         "generic": "No funcionó. Inténtalo de nuevo.",
         "load": "No se pudo cargar la vista en vivo. Reintentando.",
         "invalid-link": "Usa un enlace de transmisión o publicación de x.com."

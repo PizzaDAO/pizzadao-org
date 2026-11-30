@@ -19,6 +19,7 @@ import type { Settings } from '@/app/lib/settings'
 import { personRef, resolveMemberIds, type PersonRef } from './live-members'
 import { loadPostFilter, mentionsBlockedTerm, type PostFilter } from './post-filters'
 import { normalizeStreamLink } from './live-state'
+import { songVoteEligible } from './song-vote-eligible'
 
 export const MAX_QUESTION_CHARS = 280
 export const MIN_QUESTION_CHARS = 3
@@ -27,6 +28,7 @@ export const MAX_POLL_OPTION_CHARS = 80
 export const MIN_POLL_OPTIONS = 2
 export const MAX_POLL_OPTIONS = 6
 const MAX_QUESTIONS_SHOWN = 150
+const MAX_SONG_ROUNDS_SHOWN = 3
 /** The session-wide view is rebuilt at most this often per instance. */
 export const SHARED_VIEW_TTL_MS = 3_000
 
@@ -88,7 +90,7 @@ interface Ctx {
   now?: number
 }
 
-type Tx = Pick<typeof prisma, 'callLiveQuestion' | 'callLivePoll' | 'callLivePollVote' | '$executeRaw'>
+type Tx = Pick<typeof prisma, 'callLiveQuestion' | 'callLivePoll' | 'callLivePollVote' | 'callLiveSession' | '$executeRaw'>
 
 const lock = (tx: Tx, key: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`
 
@@ -180,11 +182,14 @@ export async function pollAction(ctx: Ctx, pollId: string, action: 'open' | 'clo
     // Session lock first (one open poll at a time), then the poll's own lock (votes).
     if (action === 'open') await lock(tx as unknown as Tx, `live-poll-session:${ctx.sessionId}`)
     await lock(tx as unknown as Tx, `live-poll:${pollId}`)
-    const poll = await tx.callLivePoll.findFirst({ where: { id: pollId, sessionId: ctx.sessionId }, select: { id: true, status: true } })
+    const poll = await tx.callLivePoll.findFirst({ where: { id: pollId, sessionId: ctx.sessionId }, select: { id: true, status: true, kind: true } })
     if (!poll) throw new LiveQaError(404, 'not-found')
+    // Song rounds belong to the vote loop (plans/ricotta-93158.md): hosts stop the music, not the round.
+    if (poll.kind === 'song') throw new LiveQaError(409, 'song-vote')
     if (action === 'open') {
       if (poll.status !== 'draft') throw new LiveQaError(409, 'not-draft')
-      if ((await tx.callLivePoll.count({ where: { sessionId: ctx.sessionId, status: 'open' } })) > 0) throw new LiveQaError(409, 'another-open')
+      // Only host polls count: a song round never blocks a host's poll, and the other way round.
+      if ((await tx.callLivePoll.count({ where: { sessionId: ctx.sessionId, status: 'open', kind: 'general' } })) > 0) throw new LiveQaError(409, 'another-open')
       await tx.callLivePoll.update({ where: { id: pollId }, data: { status: 'open', openedAt: now } })
     } else if (action === 'close') {
       if (poll.status !== 'open') throw new LiveQaError(409, 'not-open')
@@ -195,13 +200,21 @@ export async function pollAction(ctx: Ctx, pollId: string, action: 'open' | 'clo
   })
 }
 
-export async function votePoll(ctx: Ctx, pollId: string, option: number): Promise<void> {
+/** Returns whether the poll is a song round (the caller then queues the leader on pizza-radio, after the response). */
+export async function votePoll(ctx: Ctx, pollId: string, option: number): Promise<{ song: boolean }> {
   await allowVote(ctx.actor)
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     await lock(tx as unknown as Tx, `live-poll:${pollId}`)
-    const poll = await tx.callLivePoll.findFirst({ where: { id: pollId, sessionId: ctx.sessionId }, select: { status: true, options: true } })
+    const poll = await tx.callLivePoll.findFirst({ where: { id: pollId, sessionId: ctx.sessionId }, select: { status: true, options: true, kind: true, closesAt: true } })
     if (!poll || poll.status === 'draft') throw new LiveQaError(404, 'not-found')
     if (poll.status !== 'open') throw new LiveQaError(409, 'closed')
+    const song = poll.kind === 'song'
+    if (song) {
+      // Lazy close: no timer, the vote itself checks the clock.
+      if (poll.closesAt && poll.closesAt.getTime() <= (ctx.now ?? Date.now())) throw new LiveQaError(409, 'closed')
+      const session = await tx.callLiveSession.findUnique({ where: { sessionId: ctx.sessionId }, select: { presence: true } })
+      if (!songVoteEligible(session?.presence, ctx.actor.discordId, ctx.settings)) throw new LiveQaError(403, 'not-in-call')
+    }
     const count = Array.isArray(poll.options) ? poll.options.length : 0
     if (option < 0 || option >= count) throw new LiveQaError(400, 'bad-option')
     // One vote per member (composite key); voting again changes it while the poll is open.
@@ -210,6 +223,7 @@ export async function votePoll(ctx: Ctx, pollId: string, option: number): Promis
       create: { pollId, voterId: ctx.actor.discordId, optionIndex: option },
       update: { optionIndex: option },
     })
+    return { song }
   })
 }
 
@@ -240,8 +254,7 @@ export async function runLiveAction(ctx: Ctx, action: LiveAction): Promise<Recor
         await pollAction(ctx, action.pollId, action.action)
         return {}
       case 'pollVote':
-        await votePoll(ctx, action.pollId, action.option)
-        return {}
+        return await votePoll(ctx, action.pollId, action.option)
       case 'setStreamLink':
         return await setStreamLink(ctx, action.link)
     }
@@ -279,6 +292,12 @@ export interface PollView {
   total: number | null
   myVote: number | null
   createdBy: PersonRef | null
+  /** "song" for a house band song vote (no host controls, no author). */
+  kind: 'general' | 'song'
+  /** Song votes: when voting stops (ISO). */
+  closesAt: string | null
+  /** Song votes, once closed: the option that played (null: none, or cancelled). */
+  winnerIndex: number | null
 }
 
 const asOptions = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
@@ -305,6 +324,9 @@ interface SharedPoll {
   total: number
   createdBy: string
   createdByName: string | null
+  kind: 'general' | 'song'
+  closesAt: Date | null
+  winnerIndex: number | null
 }
 interface QaShared {
   questions: SharedQuestion[]
@@ -319,10 +341,12 @@ export function clearQaCache(sessionId?: string): void {
 }
 
 async function buildShared(sessionId: string, filter: PostFilter): Promise<QaShared> {
-  const [qs, polls] = await Promise.all([
+  const [qs, allPolls] = await Promise.all([
     prisma.callLiveQuestion.findMany({ where: { sessionId }, orderBy: { createdAt: 'desc' }, take: MAX_QUESTIONS_SHOWN, include: { _count: { select: { votes: true } } } }),
-    prisma.callLivePoll.findMany({ where: { sessionId }, orderBy: { createdAt: 'asc' }, take: 20, include: { votes: { select: { optionIndex: true } } } }),
+    prisma.callLivePoll.findMany({ where: { sessionId }, orderBy: { createdAt: 'asc' }, take: 60, include: { votes: { select: { optionIndex: true } } } }),
   ])
+  // A call with endless music has a round per song: host polls as before, and only the latest few song rounds.
+  const polls = [...allPolls.filter((p) => p.kind !== 'song').slice(0, 20), ...allPolls.filter((p) => p.kind === 'song').slice(-MAX_SONG_ROUNDS_SHOWN)]
   // A blocked term anywhere in what would be shown drops the whole question or poll.
   const questions: SharedQuestion[] = qs
     .filter((q) => !mentionsBlockedTerm(q.text, filter))
@@ -340,11 +364,14 @@ async function buildShared(sessionId: string, filter: PostFilter): Promise<QaSha
         total: p.votes.length,
         createdBy: p.createdBy,
         createdByName: p.createdByName,
+        kind: p.kind === 'song' ? ('song' as const) : ('general' as const),
+        closesAt: p.closesAt,
+        winnerIndex: p.winnerIndex,
       }
     })
     .filter((p) => !mentionsBlockedTerm(p.question, filter) && !p.options.some((o) => mentionsBlockedTerm(o, filter)))
   // Never look up a profile for an anonymous asker.
-  const members = await resolveMemberIds([...questions.filter((q) => !q.anonymous).map((q) => q.authorId), ...pollRows.map((p) => p.createdBy)])
+  const members = await resolveMemberIds([...questions.filter((q) => !q.anonymous).map((q) => q.authorId), ...pollRows.filter((p) => p.kind === 'general').map((p) => p.createdBy)])
   return { questions, polls: pollRows, members }
 }
 
@@ -407,7 +434,10 @@ export async function memberQaView(
         })),
         total: visible ? p.total : null,
         myVote: votedP.get(p.id) ?? null,
-        createdBy: personRef(p.createdByName, p.createdBy, sh.members),
+        createdBy: p.kind === 'song' ? null : personRef(p.createdByName, p.createdBy, sh.members),
+        kind: p.kind,
+        closesAt: p.closesAt ? p.closesAt.toISOString() : null,
+        winnerIndex: p.status === 'closed' ? p.winnerIndex : null,
       }
     })
   return { questions, polls }
@@ -429,7 +459,7 @@ export async function publishedQa(sessionId: string, redactedIds: readonly strin
   const hidden = new Set(redactedIds)
   const [qs, polls] = await Promise.all([
     prisma.callLiveQuestion.findMany({ where: { sessionId, hidden: false }, include: { votes: { select: { voterId: true } } }, take: 300 }),
-    prisma.callLivePoll.findMany({ where: { sessionId, status: { not: 'draft' } }, orderBy: { createdAt: 'asc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: 20 }),
+    prisma.callLivePoll.findMany({ where: { sessionId, kind: 'general', status: { not: 'draft' } }, orderBy: { createdAt: 'asc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: 20 }),
   ])
   const visibleQs = qs.filter((q) => !hidden.has(q.authorId) && !mentionsBlockedTerm(q.text, filter))
   const members = await resolveMemberIds(visibleQs.filter((q) => !q.anonymous).map((q) => q.authorId))

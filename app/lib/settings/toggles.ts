@@ -59,6 +59,12 @@ export const TOGGLES = {
   'calls.playOutCommandEnabled': { env: 'CALL_PLAY_OUT_COMMAND_ENABLED', legacy: ON_WORDS },
   'calls.playOutAnyMember': { env: 'CALL_PLAY_OUT_ANY_MEMBER', legacy: ON_WORDS },
   'calls.startBandEnabled': { env: 'CALL_START_BAND_ENABLED', legacy: ON_WORDS },
+  // Off unless turned on: a vote for every house band song at the start of a call (plans/ricotta-93158.md).
+  'calls.songVoteEnabled': { env: 'CALL_SONG_VOTE_ENABLED', legacy: ON_WORDS },
+  // On unless the env var is an explicit off: only people in the call can vote (previews never run the vote anyway).
+  'calls.songVoteParticipantsOnly': { env: 'CALL_SONG_VOTE_PARTICIPANTS_ONLY', legacy: (raw) => !envKillsToggle(raw) },
+  // On unless the env var is an explicit off: live counts on the buttons and the live page.
+  'calls.songVoteShowResults': { env: 'CALL_SONG_VOTE_SHOW_RESULTS', legacy: (raw) => !envKillsToggle(raw) },
   'calls.progressReportEnabled': { env: 'CALL_PROGRESS_ENABLED', legacy: ON_WORDS },
   'calls.liveAnnounceCommandEnabled': { env: 'CALL_LIVE_ANNOUNCE_COMMAND_ENABLED', legacy: ON_WORDS },
   'calls.liveAnnounceAutoEnabled': { env: 'CALL_LIVE_ANNOUNCE_AUTO_ENABLED', legacy: ON_WORDS },

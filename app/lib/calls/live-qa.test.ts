@@ -401,3 +401,51 @@ describe('LiveQaError', () => {
     expect([e.status, e.code]).toEqual([429, 'limit'])
   })
 })
+
+describe('song votes (plans/ricotta-93158.md)', () => {
+  const sessionFind = vi.mocked(prisma.callLiveSession.findUnique)
+  const songPoll = (over: Record<string, unknown> = {}) => ({ status: 'open', options: ['One', 'Two'], kind: 'song', closesAt: new Date(1_000_000 + 30_000), ...over })
+  beforeEach(() => {
+    q.findMany.mockResolvedValue([] as never)
+    sessionFind.mockResolvedValue({ presence: [{ discordId: member.discordId, inChannel: true, presentSec: 10 }] } as never)
+  })
+  it('a member in the call votes, and the caller is told it is a song round', async () => {
+    p.findFirst.mockResolvedValue(songPoll() as never)
+    expect(await runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 1 })).toEqual({ song: true })
+    expect(pv.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { pollId: 'p1', voterId: member.discordId, optionIndex: 1 } }))
+  })
+  it('a general poll vote is not a song round', async () => {
+    p.findFirst.mockResolvedValue({ status: 'open', options: ['A', 'B'], kind: 'general', closesAt: null } as never)
+    expect(await runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).toEqual({ song: false })
+    expect(sessionFind).not.toHaveBeenCalled()
+  })
+  it('a vote after closesAt is refused with 409 closed', async () => {
+    p.findFirst.mockResolvedValue(songPoll({ closesAt: new Date(1_000_000 - 1) }) as never)
+    await expect(runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).rejects.toMatchObject({ status: 409, code: 'closed' })
+    expect(pv.upsert).not.toHaveBeenCalled()
+  })
+  it('someone not in the call gets 403 not-in-call (unless the setting is off)', async () => {
+    p.findFirst.mockResolvedValue(songPoll() as never)
+    sessionFind.mockResolvedValue({ presence: [{ discordId: member.discordId, inChannel: false, presentSec: 20 }] } as never)
+    await expect(runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).rejects.toMatchObject({ status: 403, code: 'not-in-call' })
+    expect(pv.upsert).not.toHaveBeenCalled()
+    await expect(runLiveAction(ctx(member, 1_000_000, fakeSettings({ 'calls.songVoteParticipantsOnly': false })), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).resolves.toEqual({ song: true })
+  })
+  it('hosts cannot open or close a song round (409 song-vote)', async () => {
+    p.findFirst.mockResolvedValue({ id: 'p1', status: 'open', kind: 'song' } as never)
+    await expect(runLiveAction(ctx(host), { sessionId: 'evt-1', op: 'pollAction', pollId: 'p1', action: 'close' })).rejects.toMatchObject({ status: 409, code: 'song-vote' })
+    expect(p.update).not.toHaveBeenCalled()
+  })
+  it("the one-open-poll rule only counts hosts' polls", async () => {
+    p.findFirst.mockResolvedValue({ id: 'p1', status: 'draft', kind: 'general' } as never)
+    await runLiveAction(ctx(host), { sessionId: 'evt-1', op: 'pollAction', pollId: 'p1', action: 'open' })
+    expect(p.count).toHaveBeenCalledWith({ where: { sessionId: 'evt-1', status: 'open', kind: 'general' } })
+  })
+  it('the member view marks song rounds, hides the author and never shows file ids', async () => {
+    p.findMany.mockResolvedValue([{ id: 's1', question: 'Next song?', status: 'closed', showResults: true, options: ['One', 'Two'], votes: [{ optionIndex: 1 }], createdBy: 'metalhead', createdByName: 'Metalhead', kind: 'song', closesAt: new Date(5_000), winnerIndex: 1, songIds: ['secret-one.mp3', 'secret-two.mp3'] }] as never)
+    const view = await memberQaView('evt-1', { discordId: member.discordId, host: false }, EMPTY_POST_FILTER, 1_000_000)
+    expect(view.polls).toHaveLength(1)
+    expect(view.polls[0]).toMatchObject({ kind: 'song', createdBy: null, winnerIndex: 1, closesAt: new Date(5_000).toISOString() })
+    expect(JSON.stringify(view)).not.toContain('secret-')
+  })
+})

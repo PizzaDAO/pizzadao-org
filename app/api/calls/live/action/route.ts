@@ -1,10 +1,11 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { getSession } from '@/app/lib/session'
 import { rejectUnsafeWrite } from '@/app/lib/admin-guard'
 import { loadSettings } from '@/app/lib/settings'
 import { findLiveSessionById } from '@/app/lib/calls/live-state'
 import { liveAccess } from '@/app/lib/calls/live-access'
 import { actionSchema, LiveQaError, runLiveAction } from '@/app/lib/calls/live-qa'
+import { afterSongVote } from '@/app/lib/calls/song-vote'
 import { withErrorHandling } from '@/app/lib/errors/error-response'
 
 export const runtime = 'nodejs'
@@ -41,6 +42,11 @@ export const POST = withErrorHandling(async (request: Request) => {
       { sessionId: live.sessionId, settings, actor: { discordId: session.discordId, name: session.nick || session.username || null, host: access.host } },
       parsed.data,
     )
+    // A song vote: queue the new leader on pizza-radio and refresh the Discord buttons, after the answer.
+    if (parsed.data.op === 'pollVote' && out.song === true) {
+      const pollId = parsed.data.pollId
+      after(() => afterSongVote(pollId))
+    }
     return NextResponse.json({ ok: true, ...out }, { headers: noStore })
   } catch (err) {
     if (err instanceof LiveQaError) return NextResponse.json({ error: err.code }, { status: err.status, headers: noStore })

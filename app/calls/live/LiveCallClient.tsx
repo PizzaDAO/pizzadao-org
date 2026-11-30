@@ -739,10 +739,13 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
             {error && <p role="alert" className="mt-0 mb-3 text-sm text-tomato-readable">{error}</p>}
             {polls.length === 0 && <p className="m-0 mb-3 text-foreground/70">{t("pollsEmpty")}</p>}
             <div className="grid gap-4">
-                {polls.map((p) => (
+                {polls.map((p) => {
+                    const song = p.kind === "song";
+                    return (
                     <div key={p.id} className="min-w-0 rounded-[var(--radius)] border border-[hsl(var(--rule-warm)/0.55)] p-4">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/60">
-                            <span className="font-semibold uppercase tracking-wide">{t(p.status === "open" ? "pollStatusOpen" : p.status === "closed" ? "pollStatusClosed" : "pollStatusDraft")}</span>
+                            <span className="font-semibold uppercase tracking-wide">{song ? `🎵 ${t("songVoteLabel")}` : t(p.status === "open" ? "pollStatusOpen" : p.status === "closed" ? "pollStatusClosed" : "pollStatusDraft")}</span>
+                            {song && p.status === "open" && p.closesAt && <SongCountdown closesAt={p.closesAt} />}
                             {p.createdBy?.name && (
                                 <span>{t.rich("pollBy", { name: () => <PersonLink key="n" name={p.createdBy!.name!} memberId={p.createdBy!.memberId} /> })}</span>
                             )}
@@ -751,14 +754,14 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
                         <ul className="m-0 grid list-none gap-2 p-0">
                             {p.options.map((o, i) => {
                                 const mine = p.myVote === i;
-                                const canVote = p.status === "open";
+                                const canVote = p.status === "open" && !(song && p.closesAt && Date.parse(p.closesAt) <= Date.now());
                                 const inner = (
                                     <span className="relative block w-full overflow-hidden rounded-md border border-[hsl(var(--foreground)/0.2)] px-3 py-2 text-left">
                                         {o.percent !== null && (
                                             <span aria-hidden className="absolute inset-y-0 left-0 bg-[hsl(var(--tomato)/0.18)]" style={{ width: `${o.percent}%` }} />
                                         )}
                                         <span className="relative flex items-baseline justify-between gap-3">
-                                            <span className={`min-w-0 break-words ${mine ? "font-bold" : ""}`}>{mine ? "✓ " : ""}{o.text}</span>
+                                            <span className={`min-w-0 break-words ${mine || (song && p.winnerIndex === i) ? "font-bold" : ""}`}>{mine ? "✓ " : ""}{song ? `${i === 0 ? "A" : "B"} · ` : ""}{o.text}{song && p.winnerIndex === i ? ` · ${t("songVoteNowPlaying")}` : ""}</span>
                                             {o.percent !== null && <span className="shrink-0 text-sm">{o.percent}% · {o.votes}</span>}
                                         </span>
                                     </span>
@@ -777,10 +780,11 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
                             })}
                         </ul>
                         <p className="mt-2 mb-0 text-xs text-foreground/60">
-                            {p.total !== null ? t("pollVotes", { count: p.total }) : p.status === "open" ? t("pollResultsHidden") : ""}
+                            {p.total !== null ? t("pollVotes", { count: p.total }) : p.status === "open" ? t(song ? "songVoteResultsHidden" : "pollResultsHidden") : ""}
+                            {song && p.status === "open" ? ` · ${t("songVoteOnlyInCall")}` : ""}
                             {p.status === "open" && p.myVote !== null ? ` · ${t("pollChangeHint")}` : ""}
                         </p>
-                        {isHost && (
+                        {isHost && !song && (
                             <div className="mt-3 flex flex-wrap gap-2" aria-label={t("hostControls")}>
                                 {p.status === "draft" && <button type="button" disabled={busy} className={smallBtn} onClick={() => void run({ op: "pollAction", pollId: p.id, action: "open" })}>{t("pollOpen")}</button>}
                                 {p.status === "open" && <button type="button" disabled={busy} className={smallBtn} onClick={() => void run({ op: "pollAction", pollId: p.id, action: "close" })}>{t("pollClose")}</button>}
@@ -792,11 +796,24 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
                             </div>
                         )}
                     </div>
-                ))}
+                    );
+                })}
             </div>
             {isHost && <NewPoll run={run} busy={busy} />}
         </Section>
     );
+}
+
+/** Seconds left in a song vote; the buttons stop working when it reaches 0 (the server checks too). */
+function SongCountdown({ closesAt }: { closesAt: string }) {
+    const t = useTranslations("callsPage.live");
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const id = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+    const left = Math.max(0, Math.ceil((Date.parse(closesAt) - now) / 1000));
+    return <span>{left > 0 ? t("songVoteClosesIn", { seconds: left }) : t("songVoteClosed")}</span>;
 }
 
 function NewPoll({ run, busy }: { run: (b: Record<string, unknown>) => Promise<boolean>; busy: boolean }) {

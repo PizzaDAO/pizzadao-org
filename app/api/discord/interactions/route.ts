@@ -98,6 +98,7 @@ import { notifyApprovers } from "@/app/lib/followups/notify";
 import type { ReminderInteractionDeps } from "@/app/lib/discord-interactions/reminders";
 import { callReviewHandlerDeps, callReviewRunDeps } from "@/app/lib/discord-interactions/call-review-defaults";
 import { runCallReview } from "@/app/lib/discord-interactions/call-review-run";
+import { afterSongVote, discordSongVote } from "@/app/lib/calls/song-vote";
 import { syncCallReviewCard } from "@/app/lib/calls/review-cards";
 import { taskProposalHandlerDeps, taskProposalRunDeps } from "@/app/lib/discord-interactions/task-proposal-review-defaults";
 import { runTaskProposalReview } from "@/app/lib/discord-interactions/task-proposal-review";
@@ -370,6 +371,12 @@ const callReview = callReviewHandlerDeps(
   (id) => after(() => syncCallReviewCard(id).then(() => undefined)),
 );
 
+// Song vote buttons (calls.songVoteEnabled): the vote counts now; queuing the leader on pizza-radio runs after the response.
+const songVote = {
+  vote: (pollId: string, userId: string, option: number) => discordSongVote(pollId, userId, option),
+  afterVote: (pollId: string) => after(() => afterSongVote(pollId)),
+};
+
 // Task proposal card buttons (calls.taskProposalCardsEnabled; who may press: the call review rule): the
 // apply / dismiss run after the response, through the website's own code.
 const taskProposals = taskProposalHandlerDeps(
@@ -456,6 +463,7 @@ function deps(guildId: string | undefined, settings: Settings): HandlerDeps {
     metalhead: { enabled: () => metalheadEnabled(), rateLimit: metalheadRateLimit, defer: deferMetalhead, callChoices: liveCallChoices },
     missionReview,
     callReview,
+    songVote,
     taskProposals,
     followups,
     reminders,

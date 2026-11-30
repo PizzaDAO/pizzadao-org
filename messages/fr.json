@@ -1220,6 +1220,12 @@
       "pollShowNow": "Afficher les résultats",
       "pollHideNow": "Masquer les résultats",
       "pollBy": "Sondage de {name}",
+      "songVoteLabel": "Vote de chanson",
+      "songVoteNowPlaying": "en cours de lecture",
+      "songVoteResultsHidden": "Les résultats s'affichent à la fin du tour.",
+      "songVoteOnlyInCall": "Seules les personnes dans l'appel peuvent voter.",
+      "songVoteClosesIn": "Se termine dans {seconds} s",
+      "songVoteClosed": "Vote terminé",
       "errors": {
         "too-short": "Cette question est trop courte.",
         "too-long": "Les questions peuvent faire jusqu'à 280 caractères.",
@@ -1228,6 +1234,9 @@
         "not-live": "L'appel n'est plus en direct.",
         "forbidden": "Seuls les hôtes peuvent faire cela.",
         "another-open": "Fermez d'abord le sondage ouvert.",
+        "not-in-call": "Rejoignez le salon vocal de l'appel pour voter.",
+        "closed": "Ce vote est terminé.",
+        "song-vote": "Les votes de chansons se gèrent seuls.",
         "generic": "Cela n'a pas fonctionné. Réessayez.",
         "load": "Impossible de charger la vue en direct. Nouvelle tentative.",
         "invalid-link": "Utilisez un lien de diffusion ou de publication x.com."
