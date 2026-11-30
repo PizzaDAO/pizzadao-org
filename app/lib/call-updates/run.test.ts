@@ -87,11 +87,23 @@ function deps(over: Partial<RunDeps> = {}): RunDeps & { store: ReturnType<typeof
 const START = { trigger: 'command' as const, startedBy: '100000000000000001' }
 
 describe('startUpdates', () => {
+  it('keys the script seed and the clip folder on the scheduled event start when the call matches one', async () => {
+    const d = { ...deps(), eventStart: vi.fn(async () => new Date('2026-11-11T23:50:00Z')) }
+    const late = { ...CALL, startedAt: new Date('2026-11-12T00:03:00Z') }
+    await startUpdates(late, START, d)
+    expect(d.build).toHaveBeenCalledWith('ops', expect.anything(), { seed: 'ops:2026-11-11' })
+    expect(d.render).toHaveBeenCalledWith(expect.anything(), expect.anything(), { day: '2026-11-11' })
+    const far = { ...deps(), eventStart: vi.fn(async () => new Date('2026-11-01T12:00:00Z')) }
+    await startUpdates(late, START, far)
+    expect(far.build).toHaveBeenCalledWith('ops', expect.anything(), { seed: 'ops:2026-11-12' })
+  })
+
   it('plays one clip per section and records the run (hash and counts, never text)', async () => {
     const d = deps()
     const r = await startUpdates(CALL, START, d)
     expect(r).toEqual({ status: 'playing', estSeconds: 12, sections: 3 })
-    expect(d.render).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ label: 'intro' })]), { voice: 'ash', instructions: expect.stringContaining('surfer-dude robot') })
+    expect(d.render).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ label: 'intro' })]), { voice: 'ash', instructions: expect.stringContaining('surfer-dude robot') }, { day: '2026-11-12' })
+    expect(d.build).toHaveBeenCalledWith('ops', expect.anything(), { seed: 'ops:2026-11-12' })
     expect(d.speaker.play).toHaveBeenCalledWith(expect.objectContaining({ channelId: CALL.channelId, ifBusy: 'queue', pauseMaxMs: 300000 }))
     expect(d.store.rows).toHaveLength(1)
     expect(d.store.rows[0]).toMatchObject({ seq: 0, status: 'playing', scriptHash: 'abcd1234abcd1234', sectionCount: 3, estSeconds: 12, trigger: 'command', crewId: 'ops' })

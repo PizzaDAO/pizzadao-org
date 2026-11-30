@@ -98,6 +98,8 @@ export default async function AdminSettingsPage() {
                         <Link href="/admin/map-levels" className="underline">Map levels preview</Link>
                         <Link href="/admin/proposals" className="underline">Proposals</Link>
                         <Link href="/admin/default-pfp" className="underline">Default PFPs</Link>
+                        <Link href="/admin/pfp-thread" className="underline">PFP thread</Link>
+                        <Link href="/admin/pfp-members" className="underline">PFP members</Link>
                     </p>
                 </header>
                 <SettingsEditor labels={labels} />

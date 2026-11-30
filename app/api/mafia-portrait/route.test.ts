@@ -5,6 +5,7 @@ const findUnique = vi.fn();
 const create = vi.fn();
 const updateMany = vi.fn();
 const upsert = vi.fn();
+const findMany = vi.fn();
 const checkKeyed = vi.fn();
 const generatePortrait = vi.fn();
 const recordLater = vi.fn();
@@ -12,7 +13,7 @@ let upstash = true;
 
 vi.mock("@/app/lib/session", () => ({ getSession: () => getSession() }));
 vi.mock("@/app/lib/db", () => ({
-  prisma: { appSetting: { findMany: async () => [] }, mafiaPortrait: { findUnique: (...a: unknown[]) => findUnique(...a), create: (...a: unknown[]) => create(...a), updateMany: (...a: unknown[]) => updateMany(...a), upsert: (...a: unknown[]) => upsert(...a) } },
+  prisma: { appSetting: { findMany: async () => [] }, mafiaPortrait: { findUnique: (...a: unknown[]) => findUnique(...a), create: (...a: unknown[]) => create(...a), updateMany: (...a: unknown[]) => updateMany(...a), upsert: (...a: unknown[]) => upsert(...a), findMany: (...a: unknown[]) => findMany(...a) } },
 }));
 vi.mock("@/app/lib/activation", () => ({
   recordActivationLater: (...a: unknown[]) => recordLater(...a),
@@ -44,7 +45,7 @@ const body = (o: Record<string, unknown> = {}) =>
 
 describe("POST /api/mafia-portrait", () => {
   beforeEach(() => {
-    for (const m of [getSession, findUnique, create, updateMany, upsert, checkKeyed, generatePortrait, recordLater]) m.mockReset();
+    for (const m of [getSession, findUnique, create, updateMany, upsert, findMany, checkKeyed, generatePortrait, recordLater]) m.mockReset();
     process.env.MAFIA_PORTRAIT_ENABLED = "1";
     process.env.OPENAI_API_KEY = "test-key";
     delete process.env.VERCEL;
@@ -52,6 +53,7 @@ describe("POST /api/mafia-portrait", () => {
     upstash = true;
     getSession.mockResolvedValue({ discordId: "123" });
     findUnique.mockResolvedValue(null);
+    findMany.mockResolvedValue([]);
     create.mockResolvedValue({});
     checkKeyed.mockResolvedValue(ok);
     generatePortrait.mockResolvedValue({ url: "https://blob/p.webp", model: "gpt-image-1" });
@@ -80,7 +82,7 @@ describe("POST /api/mafia-portrait", () => {
     getSession.mockResolvedValue({ discordId: "400000000000000001" });
     findUnique.mockResolvedValue({ ...row, discordId: null });
     await POST(body());
-    expect(updateMany).toHaveBeenCalledWith({ where: { cacheKey: "k1", discordId: null }, data: { discordId: "400000000000000001" } });
+    expect(updateMany).toHaveBeenCalledWith({ where: { cacheKey: "k1", discordId: null }, data: { discordId: "400000000000000001", createdAt: expect.any(Date) } });
     findUnique.mockResolvedValue({ ...row, discordId: "999" });
     await POST(body());
     expect(upsert.mock.calls[0][0]).toMatchObject({ where: { cacheKey: "k1:400000000000000001" }, create: { url: row.url, discordId: "400000000000000001" } });
@@ -90,6 +92,31 @@ describe("POST /api/mafia-portrait", () => {
     await POST(body());
     expect(updateMany).not.toHaveBeenCalled();
     expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it("redraw: picks the member's next unused variant on the server, whatever the client sent", async () => {
+    const { portraitCacheKey } = await import("@/app/lib/mafia-portrait/prompt");
+    const k = (v: number) => portraitCacheKey({ name: "Tony Soprano", turtles: ["Leonardo"], crews: ["comms"], variant: v });
+    findMany.mockResolvedValue([{ cacheKey: k(0) }, { cacheKey: `${k(1)}:123` }]);
+    const res = await POST(body({ variant: 1, redraw: true }));
+    expect(findUnique.mock.calls[0][0].where.cacheKey).toBe(k(2));
+    expect(create.mock.calls[0][0].data.variant).toBe(2);
+    expect(await res.json()).toMatchObject({ cached: false, remaining: 4, redrawsLeft: 2 });
+  });
+
+  it("redraw: 409 once all five variants are the member's, and nothing is spent", async () => {
+    const { portraitCacheKey } = await import("@/app/lib/mafia-portrait/prompt");
+    findMany.mockResolvedValue(Array.from({ length: 5 }, (_, v) => ({ cacheKey: portraitCacheKey({ name: "Tony Soprano", turtles: ["Leonardo"], crews: ["comms"], variant: v }) })));
+    const res = await POST(body({ variant: 1, redraw: true }));
+    expect(res.status).toBe(409);
+    expect(generatePortrait).not.toHaveBeenCalled();
+    expect(checkKeyed).not.toHaveBeenCalled();
+  });
+
+  it("redraw cache hit owned by the member is bumped to be their newest portrait", async () => {
+    findUnique.mockResolvedValue({ cacheKey: "kk", url: "https://blob/c.webp", discordId: "123" });
+    await POST(body({ variant: 1, redraw: true }));
+    expect(updateMany).toHaveBeenCalledWith({ where: { cacheKey: "kk", discordId: "123" }, data: { createdAt: expect.any(Date) } });
   });
 
   it("cache hit skips limits and the provider", async () => {
@@ -146,6 +173,14 @@ describe("POST /api/mafia-portrait", () => {
     upstash = false;
     expect((await POST(body())).status).toBe(503);
     expect(generatePortrait).not.toHaveBeenCalled();
+  });
+
+  it("a weapon hit returns the fallback and records code weapon", async () => {
+    generatePortrait.mockRejectedValue(new PortraitUnavailable("weapon"));
+    const res = await POST(body());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ fallback: true });
+    expect(recordLater).toHaveBeenCalledWith("portrait_failed", expect.objectContaining({ code: "weapon" }));
   });
 
   it("provider failure returns the fallback and records it", async () => {

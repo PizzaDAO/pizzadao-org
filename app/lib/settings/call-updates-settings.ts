@@ -10,8 +10,10 @@ import type { SettingDef } from './registry'
 export const UPDATES_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'] as const
 
 /** Section keys, in the default reading order. The intro and outro are not listed: they always stay. */
-export const UPDATE_SECTION_KEYS = ['last-call', 'task-changes', 'priorities', 'events', 'announcements'] as const
+export const UPDATE_SECTION_KEYS = ['last-call', 'task-changes', 'priorities', 'events', 'announcements', 'crew-calls', 'schedule'] as const
 export type UpdateSectionKey = (typeof UPDATE_SECTION_KEYS)[number]
+/** The sections a site that never saved calls.updatesSections gets. The newer ones (crew-calls, schedule) are opt-in. */
+export const UPDATE_SECTIONS_DEFAULT: readonly UpdateSectionKey[] = ['last-call', 'task-changes', 'priorities', 'events', 'announcements']
 
 export const UPDATES_INTRO_DEFAULT = 'Automated call updates for the {crew} call.'
 export const UPDATES_OUTRO_DEFAULT = "That's the update."
@@ -100,21 +102,21 @@ export const CALL_UPDATES_SETTINGS = {
   'calls.updatesMaxSeconds': int({
     key: 'calls.updatesMaxSeconds',
     label: 'Updates: longest script',
-    help: 'The script is cut to fit this length (about 150 spoken words a minute). Sections are dropped from the last one back: announcements, events, priorities, task changes, last call.',
+    help: 'The script is cut to fit this length (about 150 spoken words a minute). Sections are dropped from the last one back: announcements, events, schedule, priorities, task changes, crew calls, last call. The weekly crew-calls section needs about 30 seconds more.',
     min: 30,
-    max: 120,
+    max: 180,
     default: 90,
     unit: 'seconds',
   }),
   'calls.updatesSections': text({
     key: 'calls.updatesSections',
     label: 'Updates: sections and order',
-    help: 'One section per line, in reading order. Allowed: last-call, task-changes, priorities, events, announcements. Remove a line to drop that section. The intro and outro always stay.',
+    help: 'One section per line, in reading order. Allowed: last-call, task-changes, priorities, events, announcements, crew-calls (what the crews did in the past 7 days, on the crews listed below only), schedule (the coming week\'s crew calls, read where you list it: put it last to end the updates with it). Remove a line to drop that section. The intro and outro always stay.',
     maxLength: 200,
     multiline: true,
-    default: UPDATE_SECTION_KEYS.join('\n'),
+    default: UPDATE_SECTIONS_DEFAULT.join('\n'),
     check: sectionsValid,
-    checkMessage: 'Use last-call, task-changes, priorities, events, announcements: one per line, no repeats',
+    checkMessage: `Use ${UPDATE_SECTION_KEYS.join(', ')}: one per line, no repeats`,
   }),
   'calls.updatesIntro': text({
     key: 'calls.updatesIntro',
@@ -185,6 +187,74 @@ export const CALL_UPDATES_SETTINGS = {
     min: 1,
     max: 15,
     default: 5,
+    unit: 'minutes',
+  }),
+  'calls.updatesLastCallMaxAgeDays': int({
+    key: 'calls.updatesLastCallMaxAgeDays',
+    label: 'Updates: oldest last call to read',
+    help: 'The "From last call" section is skipped when the crew\'s newest published call is older than this. A newer call that is still in review is never read and never mentioned: the section is just left out.',
+    min: 1,
+    max: 90,
+    default: 21,
+    unit: 'days',
+  }),
+  'calls.updatesCrewCallsOn': text({
+    key: 'calls.updatesCrewCallsOn',
+    label: 'Updates: crews that get the weekly sections',
+    help: 'Crew ids, comma separated. The crew-calls and schedule sections (when listed in the sections above) are only read on these crews\' calls. Default: the Community Call.',
+    maxLength: 200,
+    default: 'community_call',
+  }),
+  'calls.updatesCrewCallsCounts': bool({
+    key: 'calls.updatesCrewCallsCounts',
+    label: 'Updates: crew-calls action item counts',
+    help: 'Adds "3 action items, 1 done." to each crew\'s line in the weekly crew-calls section. Owners are never named there. The CALL_UPDATES_CREW_CALLS_COUNTS env var set to off always wins; on preview deploys only the env var counts.',
+  }),
+  'calls.updatesCrewCallsPending': bool({
+    key: 'calls.updatesCrewCallsPending',
+    label: 'Updates: say how many crew calls are in review',
+    help: 'Adds one count-only line to the weekly crew-calls section, such as "Two more crew calls are still being reviewed." It names no crew and reads nothing from those calls. The CALL_UPDATES_CREW_CALLS_PENDING env var set to off always wins; on preview deploys only the env var counts.',
+  }),
+  'calls.updatesScheduleChatEnabled': bool({
+    key: 'calls.updatesScheduleChatEnabled',
+    label: 'Updates: calendar button in the call chat',
+    help: 'Shows a button on the host checklist step about the calendar. It has Metalhead post this week\'s crew calls (crew and time, plus the calendar link) in the call chat. Needs call updates switched on. The CALL_UPDATES_SCHEDULE_CHAT_ENABLED env var set to off always wins; on preview deploys only the env var counts, and previews never post.',
+  }),
+  'calls.updatesCalendarUrl': text({
+    key: 'calls.updatesCalendarUrl',
+    label: 'Updates: calendar link',
+    help: 'The https link posted with this week\'s crew calls in the call chat. Only pizzadao.org, pizzadao.xyz (and their subdomains) and rsv.pizza links are posted. Empty: no link.',
+    maxLength: 200,
+    default: 'https://calendar.pizzadao.xyz',
+  }),
+  'calls.updatesReviewNudgeEnabled': bool({
+    key: 'calls.updatesReviewNudgeEnabled',
+    label: 'Updates: nudge about calls still in review',
+    help: 'The day before a crew call, when the crew\'s newest call is not published yet (in review, held, recorded or processing), posts one reminder in the private capo review channel (discord.callReviewChannelId) and nowhere else: crew, call date, review link, no call content. For the Community Call it also lists the crews with calls in review this week, by name only. Skipped unless that channel is verified private. The CALL_UPDATES_REVIEW_NUDGE_ENABLED env var set to off always wins; on preview deploys only the env var counts.',
+    confirmOn: 'Metalhead will remind the capo review channel about calls still in review.',
+  }),
+  'calls.updatesReviewNudgeLeadHours': int({
+    key: 'calls.updatesReviewNudgeLeadHours',
+    label: 'Updates: review nudge lead time',
+    help: 'How long before the call the review nudge is posted.',
+    min: 6,
+    max: 48,
+    default: 24,
+    unit: 'hours',
+  }),
+  'calls.updatesPrepEnabled': bool({
+    key: 'calls.updatesPrepEnabled',
+    label: 'Updates: get the audio ready before the call',
+    help: 'Shortly before a crew call, builds the spoken script and renders its audio (OpenAI text to speech) so the "play updates" button starts at once. The script is rebuilt when the button is pressed, so anything that changed since is respected. Costs a few cents per call even if nobody presses the button. Needs call updates switched on. The CALL_UPDATES_PREP_ENABLED env var set to off always wins; on preview deploys only the env var counts, and previews never spend text to speech.',
+    confirmOn: 'The app will render the spoken updates for upcoming calls ahead of time (a few cents of text to speech per call).',
+  }),
+  'calls.updatesPrepLeadMinutes': int({
+    key: 'calls.updatesPrepLeadMinutes',
+    label: 'Updates: audio lead time',
+    help: 'How long before a call its audio is prepared.',
+    min: 15,
+    max: 240,
+    default: 60,
     unit: 'minutes',
   }),
 } as const satisfies Record<string, SettingDef>

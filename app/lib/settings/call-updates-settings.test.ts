@@ -8,6 +8,27 @@ const none = { get: () => undefined, isSet: () => false, readFailed: false, inva
 const on = { get: () => true, isSet: () => true, readFailed: false, invalidKeys: [] } as unknown as Settings
 
 describe('call updates settings', () => {
+  it('the newer sections are allowed but not part of the default list', () => {
+    expect(SETTINGS['calls.updatesSections'].schema.safeParse('last-call\ncrew-calls\nschedule').success).toBe(true)
+    expect(SETTINGS['calls.updatesSections'].default).not.toMatch(/crew-calls|schedule/)
+  })
+
+  it('the new switches use their env kill switch and are off on previews', () => {
+    for (const [key, env] of [
+      ['calls.updatesReviewNudgeEnabled', 'CALL_UPDATES_REVIEW_NUDGE_ENABLED'],
+      ['calls.updatesPrepEnabled', 'CALL_UPDATES_PREP_ENABLED'],
+      ['calls.updatesCrewCallsCounts', 'CALL_UPDATES_CREW_CALLS_COUNTS'],
+      ['calls.updatesCrewCallsPending', 'CALL_UPDATES_CREW_CALLS_PENDING'],
+      ['calls.updatesScheduleChatEnabled', 'CALL_UPDATES_SCHEDULE_CHAT_ENABLED'],
+    ] as const) {
+      expect(TOGGLES[key].env).toBe(env)
+      expect(resolveToggle(key, none, { VERCEL_ENV: 'production' })).toBe(false)
+      expect(resolveToggle(key, on, { VERCEL_ENV: 'production' })).toBe(true)
+      expect(resolveToggle(key, on, { VERCEL_ENV: 'production', [env]: 'off' })).toBe(false)
+      expect(resolveToggle(key, on, { VERCEL_ENV: 'preview' })).toBe(false)
+    }
+  })
+
   it('every default is the safe one: everything off or empty, the plan defaults elsewhere', () => {
     const keys = [...SETTING_KEYS.filter((k) => k.startsWith('calls.updates')), 'discord.metalheadCommandEnabled'] as const
     expect(keys.map((k) => [k, SETTINGS[k].default])).toEqual([
@@ -23,6 +44,16 @@ describe('call updates settings', () => {
       ['calls.updatesVoice', 'ash'],
       ['calls.updatesVoiceInstructions', UPDATES_VOICE_INSTRUCTIONS_DEFAULT],
       ['calls.updatesPauseMaxMinutes', 5],
+      ['calls.updatesLastCallMaxAgeDays', 21],
+      ['calls.updatesCrewCallsOn', 'community_call'],
+      ['calls.updatesCrewCallsCounts', false],
+      ['calls.updatesCrewCallsPending', false],
+      ['calls.updatesScheduleChatEnabled', false],
+      ['calls.updatesCalendarUrl', 'https://calendar.pizzadao.xyz'],
+      ['calls.updatesReviewNudgeEnabled', false],
+      ['calls.updatesReviewNudgeLeadHours', 24],
+      ['calls.updatesPrepEnabled', false],
+      ['calls.updatesPrepLeadMinutes', 60],
       ['discord.metalheadCommandEnabled', false],
     ])
   })
@@ -53,7 +84,14 @@ describe('call updates settings', () => {
     expect(s('calls.updatesMaxSeconds', 29)).toBe(false)
     expect(s('calls.updatesMaxSeconds', 30)).toBe(true)
     expect(s('calls.updatesMaxSeconds', 120)).toBe(true)
-    expect(s('calls.updatesMaxSeconds', 121)).toBe(false)
+    expect(s('calls.updatesMaxSeconds', 121)).toBe(true)
+    expect(s('calls.updatesMaxSeconds', 180)).toBe(true)
+    expect(s('calls.updatesMaxSeconds', 181)).toBe(false)
+    expect(s('calls.updatesReviewNudgeLeadHours', 5)).toBe(false)
+    expect(s('calls.updatesReviewNudgeLeadHours', 48)).toBe(true)
+    expect(s('calls.updatesReviewNudgeLeadHours', 49)).toBe(false)
+    expect(s('calls.updatesPrepLeadMinutes', 14)).toBe(false)
+    expect(s('calls.updatesPrepLeadMinutes', 240)).toBe(true)
     expect(s('calls.updatesPauseMaxMinutes', 0)).toBe(false)
     expect(s('calls.updatesPauseMaxMinutes', 15)).toBe(true)
     expect(s('calls.updatesPauseMaxMinutes', 16)).toBe(false)

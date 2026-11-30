@@ -206,6 +206,22 @@ describe('updatesButton', () => {
   })
 })
 
+describe('scheduleButton', () => {
+  const checklistCall = { ...session, crewId: 'community_call' }
+  const settingsWith = (updates: boolean, schedule: boolean) =>
+    fakeSettings({ 'calls.liveViewEnabled': true, ['calls.hostChecklist' as SettingKey]: '0:00 | Remind everyone about the calendar', 'calls.updatesEnabled': updates, 'calls.updatesScheduleChatEnabled': schedule })
+  const flag = async (settings: Settings) => (await view({ settings })).calls[0].scheduleButton
+  beforeEach(() => vi.mocked(prisma.callLiveSession.findMany).mockResolvedValue([checklistCall] as never))
+  it('is true only for a host on the checklist call with updates and the calendar switch both on', async () => {
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: true, checklist: true })
+    expect(await flag(settingsWith(true, true))).toBe(true)
+    expect(await flag(settingsWith(true, false))).toBe(false)
+    expect(await flag(settingsWith(false, true))).toBe(false)
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: true })
+    expect(await flag(settingsWith(true, true))).toBe(false)
+  })
+})
+
 describe('polling cost', () => {
   it('builds the session-wide view once per ~3 s for all viewers; a viewer adds only their own votes', async () => {
     vi.mocked(prisma.callLiveItem.findMany).mockResolvedValue([item('a')] as never)
