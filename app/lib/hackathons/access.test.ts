@@ -31,9 +31,9 @@ beforeEach(() => {
 })
 
 describe('active roster statuses', () => {
-  it('leads, capos and Hot (or Active) count; Warm (assigned by attendance), Cold, bench, former and unknown do not', () => {
-    for (const ok of ['0. Lead', '1. Capo', 'Crew Lead', '2. Hot', 'Active', 'hot']) expect(isActiveRosterStatus(ok), ok).toBe(true)
-    for (const no of ['3. Warm', 'Warm', '5. Cold', 'Cold', 'Bench', '4. Inactive', 'Former lead', 'Ex-lead', '', null, undefined, 'Hot-ish']) expect(isActiveRosterStatus(no as string), String(no)).toBe(false)
+  it('leads, capos and Hot, Warm or Active count; Cold, bench, former and unknown do not', () => {
+    for (const ok of ['0. Lead', '1. Capo', 'Crew Lead', '2. Hot', '3. Warm', 'Warm', 'Active', 'hot']) expect(isActiveRosterStatus(ok), ok).toBe(true)
+    for (const no of ['5. Cold', 'Cold', 'Bench', '4. Inactive', 'Former lead', 'Ex-lead', '', null, undefined, 'Hot-ish']) expect(isActiveRosterStatus(no as string), String(no)).toBe(false)
   })
 })
 
@@ -51,9 +51,12 @@ describe('hackathon reviewers', () => {
     expect(m.roster).toHaveBeenCalledWith('biz_dev')
   })
 
-  it('a Cold or bench member of the crew is not a reviewer, nor is someone not on the roster', async () => {
+  it('a Warm member of the crew may review', async () => {
     onRoster('3. Warm')
-    expect(await isHackathonReviewer('u1')).toBe(false)
+    expect(await isHackathonReviewer('u1')).toBe(true)
+  })
+
+  it('a Cold or bench member of the crew is not a reviewer, nor is someone not on the roster', async () => {
     onRoster('5. Cold')
     expect(await isHackathonReviewer('u1')).toBe(false)
     onRoster('Bench')
