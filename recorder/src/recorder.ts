@@ -768,8 +768,8 @@ export class CallRecorder {
           return
         }
         this.startBandMarker.mark(s.key, Date.now()) // before the request, so a crash or restart cannot replay it
-        this.log(`start band: asking pizza-radio to play the house band (${b.maxSongs} song${b.maxSongs === 1 ? '' : 's'}) for "${event.name}"`)
-        void postPlayBand(radio.url, radio.apiKey, s.channelId, b.maxSongs, this.log)
+        this.log(`start band: asking pizza-radio to play the house band (${b.endless ? 'until stopped' : `${b.maxSongs} song${b.maxSongs === 1 ? '' : 's'}`}) for "${event.name}"`)
+        void postPlayBand(radio.url, radio.apiKey, s.channelId, b.endless ? null : b.maxSongs, this.log)
           .then((outcome) => this.log(`start band: ${outcome === 'ok' ? 'pizza-radio accepted' : outcome === 'rejected' ? 'pizza-radio refused' : 'pizza-radio unreachable or timed out'}`))
           .catch((err) => this.log(`start band failed: ${err instanceof Error ? err.message : String(err)}`))
       }

@@ -27,9 +27,10 @@ describe('parseRemoteConfig', () => {
     expect(c.crews).toEqual([{ eventId: '1', label: 'Ops' }])
   })
   it('start band: explicit true, trimmed names, maxSongs 1-10', () => {
-    expect(parseRemoteConfig({}).startBand).toEqual({ enabled: false, calls: [], maxSongs: 1 })
-    expect(parseRemoteConfig({ startBand: { enabled: true, calls: [' Community Call ', '', 5], maxSongs: 3 } }).startBand).toEqual({ enabled: true, calls: ['Community Call'], maxSongs: 3 })
-    expect(parseRemoteConfig({ startBand: { enabled: 'yes', maxSongs: 99 } }).startBand).toEqual({ enabled: false, calls: [], maxSongs: 1 })
+    expect(parseRemoteConfig({}).startBand).toEqual({ enabled: false, calls: [], maxSongs: 1, endless: false })
+    expect(parseRemoteConfig({ startBand: { enabled: true, calls: [' Community Call ', '', 5], maxSongs: 3 } }).startBand).toEqual({ enabled: true, calls: ['Community Call'], maxSongs: 3, endless: false })
+    expect(parseRemoteConfig({ startBand: { enabled: 'yes', maxSongs: 99 } }).startBand).toEqual({ enabled: false, calls: [], maxSongs: 1, endless: false })
+    expect(parseRemoteConfig({ startBand: { enabled: true, maxSongs: 3, endless: true } }).startBand.endless).toBe(true)
   })
 })
 

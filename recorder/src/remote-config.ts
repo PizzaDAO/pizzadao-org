@@ -15,7 +15,7 @@ export interface RemoteConfig {
   startNotice: string
   endSong: { enabled: boolean; minHumans: number; crewMap: { crew: string; radio: string }[] }
   /** House band at the start of the listed calls (pizza-radio /play-band). */
-  startBand: { enabled: boolean; calls: string[]; maxSongs: number }
+  startBand: { enabled: boolean; calls: string[]; maxSongs: number; endless: boolean }
   crews: { eventId: string; label: string; callMinutes?: number }[]
   /**
    * Action items confirmed during the call (plans/post-call-agenda-updates.md, options A and C).
@@ -54,7 +54,7 @@ export const REMOTE_CONFIG_OFF: RemoteConfig = {
   },
   startNotice: '',
   endSong: { enabled: false, minHumans: 1, crewMap: [] },
-  startBand: { enabled: false, calls: [], maxSongs: 1 },
+  startBand: { enabled: false, calls: [], maxSongs: 1, endless: false },
   crews: [],
   liveItems: { audio: false, chunkSeconds: 150, chat: false, prefixes: [], eventIds: [] },
   playOut: { enabled: false },
@@ -122,6 +122,7 @@ export function parseRemoteConfig(raw: unknown, previous?: RemoteConfig | null):
       enabled: b.enabled === true,
       calls: strings(b.calls, 50, 100),
       maxSongs: int(b.maxSongs, d.startBand.maxSongs, 1, 10),
+      endless: b.endless === true,
     },
     crews,
     liveItems: {

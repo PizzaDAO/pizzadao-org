@@ -30,7 +30,8 @@ export async function postPlayBand(
   baseUrl: string,
   apiKey: string,
   channelId: string,
-  maxSongs: number,
+  /** null: no song limit, the band plays until it is stopped (the live song vote). */
+  maxSongs: number | null,
   log: (msg: string) => void,
   fetchImpl: typeof fetch = fetch,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -40,7 +41,7 @@ export async function postPlayBand(
       const res = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/play-band`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelId, maxSongs }),
+        body: JSON.stringify(maxSongs === null ? { channelId } : { channelId, maxSongs }),
         signal: AbortSignal.timeout(PLAY_BAND_TIMEOUT_MS),
       })
       if (res.ok) return 'ok'

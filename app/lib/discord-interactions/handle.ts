@@ -22,6 +22,7 @@ import { sliceUnits } from '../display-name'
 import { authorFor, displayName, makeEmbed, numbered, roleLabel, type Embed, type EmbedAuthor, type EmbedField, type Tone } from './embeds'
 import { handleReviewButton, handleReviewModal, type MissionReviewDeps } from './mission-review'
 import { handleCallReviewButton, isCallReviewInteraction, type CallReviewDeps } from './call-review'
+import { handleSongVoteButton, isSongVoteInteraction, type SongVoteDeps } from './song-vote'
 import { handleTaskProposalButton, isTaskProposalInteraction, type ProposalReviewDeps } from './task-proposal-review'
 import type { MemberCommandJob, MemberCommandName } from './member-commands'
 import { BOUNTY_SUBCOMMANDS, type BountyJob } from './bounty-command'
@@ -227,6 +228,8 @@ export interface HandlerDeps {
   missionReview?: MissionReviewDeps
   /** Call review card buttons (./call-review.ts, custom ids `cr:`). */
   callReview?: CallReviewDeps
+  /** Song vote buttons (`sv:` ids, calls.songVoteEnabled). */
+  songVote?: SongVoteDeps
   /** Task proposal card buttons (./task-proposal-review.ts, custom ids `tp:`). */
   taskProposals?: ProposalReviewDeps
   /** Follow-up DM buttons and Reply modal (./followups.ts). */
@@ -850,6 +853,10 @@ async function component(i: Interaction, userId: string, deps: HandlerDeps, cur:
   if ((i.data?.custom_id ?? '').startsWith('mr:')) {
     if (!deps.missionReview) return out.error('Unknown button.')
     return handleReviewButton(i, userId, deps.missionReview, (h, b) => out.error(h, b))
+  }
+  if (isSongVoteInteraction(i)) {
+    if (!deps.songVote) return out.error('Unknown button.')
+    return handleSongVoteButton(i, userId, deps.songVote)
   }
   if (isCallReviewInteraction(i)) {
     if (!deps.callReview) return out.error('Unknown button.')

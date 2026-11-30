@@ -45,6 +45,11 @@ describe('stop reasons and marker', () => {
 })
 
 describe('postPlayBand / matchesStartBand', () => {
+  it('sends no maxSongs when the band plays until stopped (the song vote)', async () => {
+    const f = vi.fn().mockResolvedValue(res(200))
+    expect(await postPlayBand('https://r/', 'k', '823', null, () => {}, f as unknown as typeof fetch, noSleep)).toBe('ok')
+    expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ channelId: '823' })
+  })
   it('posts channelId and maxSongs with the bearer key, retrying once on a 5xx', async () => {
     const f = vi.fn().mockResolvedValueOnce(res(503)).mockResolvedValueOnce(res(200))
     expect(await postPlayBand('https://r/', 'k', '823', 2, () => {}, f as unknown as typeof fetch, noSleep)).toBe('ok')

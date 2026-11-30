@@ -22,6 +22,9 @@ const q = vi.mocked(prisma.callLiveQuestion)
 const qv = vi.mocked(prisma.callLiveQuestionVote)
 const p = vi.mocked(prisma.callLivePoll)
 const pv = vi.mocked(prisma.callLivePollVote)
+/** The view reads host polls and song rounds in two queries: each gets its own kind. */
+const mockPolls = (v: unknown) =>
+  p.findMany.mockImplementation((async (a: { where: { kind?: string } }) => (v as Array<{ kind?: string }>).filter((r) => (r.kind === 'song') === (a.where.kind === 'song'))) as never)
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -226,7 +229,7 @@ const question = (id: string, over: Record<string, unknown> = {}) => ({
 describe('anonymity', () => {
   beforeEach(() => {
     q.findMany.mockResolvedValue([question('open'), question('anon', { anonymous: true, authorId: '222222222222222', authorName: 'Secret Sam' })] as never)
-    p.findMany.mockResolvedValue([] as never)
+    mockPolls([] as never)
   })
   it('never names an anonymous asker to a member (no name, no id, no link)', async () => {
     const out = await memberQaView('evt-1', { discordId: '555555555555555', host: false }, EMPTY_POST_FILTER)
@@ -255,7 +258,7 @@ describe('anonymity', () => {
   })
   it('hides moderated questions and draft polls from members but not from hosts', async () => {
     q.findMany.mockResolvedValue([question('ok'), question('mod', { hidden: true })] as never)
-    p.findMany.mockResolvedValue([
+    mockPolls([
       { id: 'd', question: 'Draft?', status: 'draft', showResults: false, options: ['A', 'B'], createdBy: '9', createdByName: null, votes: [] },
       { id: 'o', question: 'Open?', status: 'open', showResults: false, options: ['A', 'B'], createdBy: '9', createdByName: null, votes: [] },
     ] as never)
@@ -271,7 +274,7 @@ describe('anonymity', () => {
 
   it('drops questions and polls with a blocked term on read, and nothing leaks into the shared view', async () => {
     q.findMany.mockResolvedValue([question('ok'), question('bad', { text: 'what about the secret plan' })] as never)
-    p.findMany.mockResolvedValue([
+    mockPolls([
       { id: 'p1', question: 'Fine?', status: 'open', showResults: true, options: ['yes', 'the secret'], createdBy: '9', createdByName: null, votes: [] },
       { id: 'p2', question: 'Ok?', status: 'open', showResults: true, options: ['a', 'b'], createdBy: '9', createdByName: null, votes: [] },
     ] as never)
@@ -282,7 +285,7 @@ describe('anonymity', () => {
 
   it('builds the shared view once for several viewers and reads only each viewer\'s own votes', async () => {
     q.findMany.mockResolvedValue([question('ok')] as never)
-    p.findMany.mockResolvedValue([] as never)
+    mockPolls([] as never)
     qv.findMany.mockResolvedValue([{ questionId: 'ok' }] as never)
     const a = await memberQaView('evt-1', { discordId: 'a', host: false }, EMPTY_POST_FILTER, 1_000)
     await memberQaView('evt-1', { discordId: 'b', host: false }, EMPTY_POST_FILTER, 2_000)
@@ -305,7 +308,7 @@ describe('poll results visibility', () => {
     pv.findMany.mockResolvedValue([{ pollId: 'p1', optionIndex: 1 }] as never)
   })
   it('hides counts from members while open unless the host allowed it; hosts always see them', async () => {
-    p.findMany.mockResolvedValue([poll('open', false)] as never)
+    mockPolls([poll('open', false)] as never)
     const m = (await memberQaView('evt-1', { discordId: '111111111111111', host: false }, EMPTY_POST_FILTER)).polls[0]
     expect(m.total).toBeNull()
     expect(m.options.every((o) => o.votes === null && o.percent === null)).toBe(true)
@@ -315,13 +318,13 @@ describe('poll results visibility', () => {
     expect(h.options.map((o) => o.percent)).toEqual([50, 50])
   })
   it('shows counts to members when the host allowed it, and always once closed', async () => {
-    p.findMany.mockResolvedValue([poll('open', true)] as never)
+    mockPolls([poll('open', true)] as never)
     expect((await memberQaView('evt-1', { discordId: '5', host: false }, EMPTY_POST_FILTER)).polls[0].total).toBe(4)
-    p.findMany.mockResolvedValue([poll('closed', false)] as never)
+    mockPolls([poll('closed', false)] as never)
     expect((await memberQaView('evt-1', { discordId: '5', host: false }, EMPTY_POST_FILTER)).polls[0].total).toBe(4)
   })
   it('links the poll creator to their profile only when known', async () => {
-    p.findMany.mockResolvedValue([poll('open', true)] as never)
+    mockPolls([poll('open', true)] as never)
     vi.mocked(prisma.attendanceSummary.findMany).mockResolvedValue([{ discordId: '999999999999999', memberId: 'm-host' }] as never)
     expect((await memberQaView('evt-1', { discordId: '5', host: false }, EMPTY_POST_FILTER)).polls[0].createdBy).toEqual({ name: 'Hosty', memberId: 'm-host' })
   })
@@ -335,7 +338,7 @@ describe('published call page', () => {
       question('anon', { anonymous: true, authorName: 'Secret Sam', authorId: '222222222222222' }),
       question('redacted', { authorId: '333333333333333', authorName: 'Redacted Rae' }),
     ] as never)
-    p.findMany.mockResolvedValue([] as never)
+    mockPolls([] as never)
     const out = await publishedQa('evt-1', ['333333333333333'], EMPTY_POST_FILTER)
     expect(q.findMany.mock.calls[0][0]).toMatchObject({ where: { sessionId: 'evt-1', hidden: false } })
     expect(out.answered.map((x) => x.id)).toEqual(['b'])
@@ -348,7 +351,7 @@ describe('published call page', () => {
   })
   it('shows poll results (not drafts) with percentages', async () => {
     q.findMany.mockResolvedValue([] as never)
-    p.findMany.mockResolvedValue([{ id: 'p1', question: 'Which?', options: ['A', 'B'], votes: [{ voterId: '1', optionIndex: 0 }, { voterId: '2', optionIndex: 0 }, { voterId: '3', optionIndex: 1 }] }] as never)
+    mockPolls([{ id: 'p1', question: 'Which?', options: ['A', 'B'], votes: [{ voterId: '1', optionIndex: 0 }, { voterId: '2', optionIndex: 0 }, { voterId: '3', optionIndex: 1 }] }] as never)
     const out = await publishedQa('evt-1', [], EMPTY_POST_FILTER)
     expect(p.findMany.mock.calls[0][0]).toMatchObject({ where: { sessionId: 'evt-1', status: { not: 'draft' } } })
     expect(out.polls[0]).toMatchObject({ total: 3, options: [{ text: 'A', votes: 2, percent: 67 }, { text: 'B', votes: 1, percent: 33 }] })
@@ -358,7 +361,7 @@ describe('published call page', () => {
     expect(await publishedQaForRecording('r1', async () => EMPTY_POST_FILTER)).toBeNull()
     vi.mocked(prisma.callRecording.findFirst).mockResolvedValue({ sessionId: 'evt-1', redactedSpeakerIds: [] } as never)
     q.findMany.mockResolvedValue([] as never)
-    p.findMany.mockResolvedValue([] as never)
+    mockPolls([] as never)
     expect(await publishedQaForRecording('r1', async () => EMPTY_POST_FILTER)).toBeNull()
     vi.mocked(prisma.callRecording.findFirst).mockRejectedValue(new Error('db'))
     expect(await publishedQaForRecording('r1', async () => EMPTY_POST_FILTER)).toBeNull()
@@ -368,7 +371,7 @@ describe('published call page', () => {
 describe('published call page: blocked terms and the filter', () => {
   it('drops blocked questions and polls, and shows nothing when the filter cannot be read', async () => {
     q.findMany.mockResolvedValue([question('ok'), question('bad', { text: 'the secret plan' })] as never)
-    p.findMany.mockResolvedValue([{ id: 'p1', question: 'The secret?', options: ['a', 'b'], createdBy: '9', votes: [] }] as never)
+    mockPolls([{ id: 'p1', question: 'The secret?', options: ['a', 'b'], createdBy: '9', votes: [] }] as never)
     const out = await publishedQa('evt-1', [], { ...EMPTY_POST_FILTER, blockedTerms: ['secret'] })
     expect(out.unanswered.map((x) => x.id)).toEqual(['ok'])
     expect(out.polls).toEqual([])
@@ -380,7 +383,7 @@ describe('published call page: blocked terms and the filter', () => {
 describe('sweepQa', () => {
   it('deletes Q&A and polls of old calls with no published recording, keeps the rest', async () => {
     q.findMany.mockResolvedValue([{ sessionId: 's-old' }, { sessionId: 's-pub' }] as never)
-    p.findMany.mockResolvedValue([{ sessionId: 's-old' }] as never)
+    mockPolls([{ sessionId: 's-old' }] as never)
     vi.mocked(prisma.callRecording.findMany).mockResolvedValue([{ sessionId: 's-pub' }] as never)
     q.deleteMany.mockResolvedValue({ count: 3 } as never)
     vi.mocked(prisma.callLivePoll.deleteMany).mockResolvedValue({ count: 1 } as never)
@@ -399,5 +402,53 @@ describe('LiveQaError', () => {
   it('carries a status and code', () => {
     const e = new LiveQaError(429, 'limit')
     expect([e.status, e.code]).toEqual([429, 'limit'])
+  })
+})
+
+describe('song votes (plans/ricotta-93158.md)', () => {
+  const sessionFind = vi.mocked(prisma.callLiveSession.findUnique)
+  const songPoll = (over: Record<string, unknown> = {}) => ({ status: 'open', options: ['One', 'Two'], kind: 'song', closesAt: new Date(1_000_000 + 30_000), ...over })
+  beforeEach(() => {
+    q.findMany.mockResolvedValue([] as never)
+    sessionFind.mockResolvedValue({ presence: [{ discordId: member.discordId, inChannel: true, presentSec: 10 }] } as never)
+  })
+  it('a member in the call votes, and the caller is told it is a song round', async () => {
+    p.findFirst.mockResolvedValue(songPoll() as never)
+    expect(await runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 1 })).toEqual({ song: true })
+    expect(pv.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { pollId: 'p1', voterId: member.discordId, optionIndex: 1 } }))
+  })
+  it('a general poll vote is not a song round', async () => {
+    p.findFirst.mockResolvedValue({ status: 'open', options: ['A', 'B'], kind: 'general', closesAt: null } as never)
+    expect(await runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).toEqual({ song: false })
+    expect(sessionFind).not.toHaveBeenCalled()
+  })
+  it('a vote after closesAt is refused with 409 closed', async () => {
+    p.findFirst.mockResolvedValue(songPoll({ closesAt: new Date(1_000_000 - 1) }) as never)
+    await expect(runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).rejects.toMatchObject({ status: 409, code: 'closed' })
+    expect(pv.upsert).not.toHaveBeenCalled()
+  })
+  it('someone not in the call gets 403 not-in-call (unless the setting is off)', async () => {
+    p.findFirst.mockResolvedValue(songPoll() as never)
+    sessionFind.mockResolvedValue({ presence: [{ discordId: member.discordId, inChannel: false, presentSec: 20 }] } as never)
+    await expect(runLiveAction(ctx(member), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).rejects.toMatchObject({ status: 403, code: 'not-in-call' })
+    expect(pv.upsert).not.toHaveBeenCalled()
+    await expect(runLiveAction(ctx(member, 1_000_000, fakeSettings({ 'calls.songVoteParticipantsOnly': false })), { sessionId: 'evt-1', op: 'pollVote', pollId: 'p1', option: 0 })).resolves.toEqual({ song: true })
+  })
+  it('hosts cannot open or close a song round (409 song-vote)', async () => {
+    p.findFirst.mockResolvedValue({ id: 'p1', status: 'open', kind: 'song' } as never)
+    await expect(runLiveAction(ctx(host), { sessionId: 'evt-1', op: 'pollAction', pollId: 'p1', action: 'close' })).rejects.toMatchObject({ status: 409, code: 'song-vote' })
+    expect(p.update).not.toHaveBeenCalled()
+  })
+  it("the one-open-poll rule only counts hosts' polls", async () => {
+    p.findFirst.mockResolvedValue({ id: 'p1', status: 'draft', kind: 'general' } as never)
+    await runLiveAction(ctx(host), { sessionId: 'evt-1', op: 'pollAction', pollId: 'p1', action: 'open' })
+    expect(p.count).toHaveBeenCalledWith({ where: { sessionId: 'evt-1', status: 'open', kind: 'general' } })
+  })
+  it('the member view marks song rounds, hides the author and never shows file ids', async () => {
+    mockPolls([{ id: 's1', question: 'Next song?', status: 'closed', showResults: true, options: ['One', 'Two'], votes: [{ optionIndex: 1 }], createdBy: 'metalhead', createdByName: 'Metalhead', kind: 'song', closesAt: new Date(5_000), winnerIndex: 1, songIds: ['secret-one.mp3', 'secret-two.mp3'] }] as never)
+    const view = await memberQaView('evt-1', { discordId: member.discordId, host: false }, EMPTY_POST_FILTER, 1_000_000)
+    expect(view.polls).toHaveLength(1)
+    expect(view.polls[0]).toMatchObject({ kind: 'song', createdBy: null, winnerIndex: 1, closesAt: new Date(5_000).toISOString() })
+    expect(JSON.stringify(view)).not.toContain('secret-')
   })
 })

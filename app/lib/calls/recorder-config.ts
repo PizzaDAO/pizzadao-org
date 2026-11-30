@@ -24,7 +24,7 @@ export interface RecorderConfig {
   startNotice: string
   endSong: { enabled: boolean; minHumans: number; crewMap: { crew: string; radio: string }[] }
   /** House band at the start of the listed calls (pizza-radio /play-band). */
-  startBand: { enabled: boolean; calls: string[]; maxSongs: number }
+  startBand: { enabled: boolean; calls: string[]; maxSongs: number; endless: boolean }
   /** Discord event id -> crew label, for naming the call in messages. */
   /** callMinutes: the crew's usual call length, for the end-of-call song when the event has no end time. */
   crews: { eventId: string; label: string; callMinutes?: number }[]
@@ -66,7 +66,7 @@ export const RECORDER_CONFIG_OFF: RecorderConfig = {
   },
   startNotice: '',
   endSong: { enabled: false, minHumans: 1, crewMap: [] },
-  startBand: { enabled: false, calls: [], maxSongs: 1 },
+  startBand: { enabled: false, calls: [], maxSongs: 1, endless: false },
   crews: [],
   liveItems: { audio: false, chunkSeconds: 150, chat: false, prefixes: [], eventIds: [] },
   playOut: { enabled: false },
@@ -142,6 +142,8 @@ export async function buildRecorderConfig(): Promise<RecorderConfig> {
       enabled: resolveToggle('calls.startBandEnabled', settings),
       calls: parseLines(settings.get('calls.startBandCalls')),
       maxSongs: settings.get('calls.startBandMaxSongs'),
+      // With the song vote on the music plays until a host stops it: the recorder then sends no song limit.
+      endless: resolveToggle('calls.songVoteEnabled', settings),
     },
     crews: await loadCrewLabels(),
     liveItems: await liveItemsConfig(settings),

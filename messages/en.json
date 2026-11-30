@@ -1220,6 +1220,12 @@
       "pollShowNow": "Show results",
       "pollHideNow": "Hide results",
       "pollBy": "Poll by {name}",
+      "songVoteLabel": "Song vote",
+      "songVoteNowPlaying": "now playing",
+      "songVoteResultsHidden": "Results show when the round ends.",
+      "songVoteOnlyInCall": "Only people in the call can vote.",
+      "songVoteClosesIn": "Closes in {seconds}s",
+      "songVoteClosed": "Voting closed",
       "errors": {
         "too-short": "That question is too short.",
         "too-long": "Questions can be up to 280 characters.",
@@ -1228,6 +1234,9 @@
         "not-live": "The call is not live any more.",
         "forbidden": "Only hosts can do that.",
         "another-open": "Close the open poll first.",
+        "not-in-call": "Join the call's voice channel to vote.",
+        "closed": "This vote has closed.",
+        "song-vote": "Song votes run on their own.",
         "generic": "That did not work. Please try again.",
         "load": "Could not load the live view. Retrying.",
         "invalid-link": "Use an x.com broadcast or post link."

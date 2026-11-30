@@ -1742,7 +1742,20 @@ model CallLivePoll {
   closedAt      DateTime?
   votes         CallLivePollVote[]
 
+  // Song votes (kind "song", plans/ricotta-93158.md): one round per house band song, two songs of the band folder.
+  kind             String    @default("general") // general | song
+  songIds          Json? // [idA, idB]: pizza-radio file names, never shown to members
+  trackSeq         Int? // the band track that was playing when the round opened
+  tieBreakIndex    Int? // the option that wins a tie (drawn at open)
+  pushedIndex      Int? // the option last queued on pizza-radio
+  closesAt         DateTime? // votes are refused after this
+  winnerIndex      Int?
+  outcome          String? // won | tie | no-votes | not-played | cancelled | unknown
+  discordChannelId String?
+  discordMessageId String?
+
   @@index([sessionId, createdAt])
+  @@index([sessionId, kind, status])
 }
 
 model CallLivePollVote {
