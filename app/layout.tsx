@@ -95,7 +95,9 @@ export default async function RootLayout({
             <MagicLoginLandedNotice />
             <GlobalBallotPreparer />
             <Suspense fallback={null}><SiteHeader /></Suspense>
-            <Suspense fallback={null}><div id="main-content">{children}</div></Suspense>
+            {/* No Suspense around the page: notFound() thrown under one cannot set the status, so a missing page
+                came back as a blank 200 (and a prerendered one was cached that way). */}
+            <div id="main-content">{children}</div>
           </Providers>
         </NextIntlClientProvider>
         {/* Suggestion + GitHub links - Fixed Bottom Right */}

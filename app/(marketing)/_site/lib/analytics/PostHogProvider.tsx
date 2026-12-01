@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   captureAttribution,
@@ -12,8 +12,12 @@ import {
 /**
  * Mounts PostHog and tracks client-side route changes as $pageview events. Rendered only by the
  * marketing layout, so the app's own pages never load it.
+ *
+ * It renders nothing and takes no children: useSearchParams needs a Suspense boundary, and that boundary must
+ * wrap only this tracker, never the page. A page inside a Suspense boundary that calls notFound() is rendered
+ * as an empty 200 instead of a 404 (see MarketingProviders).
  */
-const PostHogProvider = ({ children }: { children: ReactNode }) => {
+const PostHogProvider = () => {
   const pathname = usePathname() || "/";
   const search = useSearchParams()?.toString() ?? "";
 
@@ -31,7 +35,7 @@ const PostHogProvider = ({ children }: { children: ReactNode }) => {
     trackPageView(pathname, search ? `?${search}` : "");
   }, [pathname, search]);
 
-  return <>{children}</>;
+  return null;
 };
 
 export default PostHogProvider;

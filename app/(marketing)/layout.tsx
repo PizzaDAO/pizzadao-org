@@ -1,6 +1,5 @@
 import "./marketing.css";
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import MarketingProviders from "@/app/(marketing)/_site/MarketingProviders";
 import { marketingRobots } from "@/app/lib/marketing-site";
 
@@ -14,9 +13,8 @@ export const metadata: Metadata = {
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="mk">
-      <Suspense fallback={null}>
-        <MarketingProviders>{children}</MarketingProviders>
-      </Suspense>
+      {/* No Suspense around the page: it would turn notFound() into a blank 200 (see MarketingProviders). */}
+      <MarketingProviders>{children}</MarketingProviders>
     </div>
   );
 }
