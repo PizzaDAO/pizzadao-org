@@ -183,4 +183,60 @@ describe('resilience', () => {
     expect(eth.holdings).toEqual([])
     expect(eth.hiddenDust).toBe(1)
   })
+
+  const T0 = Date.UTC(2026, 10, 30, 12, 0)
+  const H = 3600_000
+  const noPol = async (ids: ReadonlyArray<string>) =>
+    Object.fromEntries(ids.filter((i) => i !== 'coingecko:polygon-ecosystem-token').map((i) => [i, i.startsWith('coingecko:eth') ? 2000 : 1]))
+  const clearSnap = (cache: ReturnType<typeof memoryCache>) => cache.store.delete(`treasury:snapshot:v1:${configHash(config)}`)
+
+  it('reuses an earlier price only while it is under 24 h old, and never re-stamps it', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache, now: () => T0 }))
+    clearSnap(cache)
+    const young = (await getTreasurySnapshot(deps({ cache, fetchPrices: noPol, now: () => T0 + 23 * H })))!
+    expect(young.totalUsd).toBe(2316.87)
+    expect(young.pricesStale).toBe(true)
+    expect(young.pricesAsOf).toBe(new Date(T0).toISOString())
+    const stored = cache.store.get('treasury:lastgood:v1')!.value as { prices: Record<string, { at: string }> }
+    expect(stored.prices['coingecko:polygon-ecosystem-token'].at).toBe(new Date(T0).toISOString())
+    expect(stored.prices['coingecko:ethereum'].at).toBe(new Date(T0 + 23 * H).toISOString())
+    clearSnap(cache)
+    const old = (await getTreasurySnapshot(deps({ cache, fetchPrices: noPol, now: () => T0 + 25 * H })))!
+    expect(old.wallets[0].chains.find((c) => c.chain === 'polygon')!.holdings[0].usd).toBeNull()
+  })
+
+  it('does not reuse earlier prices older than 24 h when the whole price call fails', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache, now: () => T0 }))
+    clearSnap(cache)
+    const fail = async () => {
+      throw new Error('down')
+    }
+    const ok = (await getTreasurySnapshot(deps({ cache, fetchPrices: fail, now: () => T0 + 2 * H })))!
+    expect(ok.totalUsd).toBe(2316.87)
+    clearSnap(cache)
+    const old = (await getTreasurySnapshot(deps({ cache, fetchPrices: fail, now: () => T0 + 30 * H })))!
+    expect(old.totalUsd).toBeNull()
+    expect(old.pricesStale).toBe(true)
+  })
+
+  it('never reuses an old-shape last-good price (a plain number has no time)', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache, now: () => T0 }))
+    const lg = cache.store.get('treasury:lastgood:v1')!.value as { prices: Record<string, unknown> }
+    for (const id of Object.keys(lg.prices)) lg.prices[id] = (lg.prices[id] as { usd: number }).usd
+    clearSnap(cache)
+    const s = (await getTreasurySnapshot(deps({ cache, fetchPrices: noPol, now: () => T0 + H })))!
+    expect(s.wallets[0].chains.find((c) => c.chain === 'polygon')!.holdings[0].usd).toBeNull()
+  })
+
+  it('caches a clean snapshot for the configured time, a stale or partial one for at most 5 minutes', async () => {
+    const clean = memoryCache()
+    await getTreasurySnapshot(deps({ cache: clean }))
+    expect(clean.store.get(`treasury:snapshot:v1:${configHash(config)}`)?.ttl).toBe(1800)
+    const stale = memoryCache()
+    await getTreasurySnapshot(deps({ cache: stale, fetchPrices: noPol }))
+    expect(stale.store.get(`treasury:snapshot:v1:${configHash(config)}`)?.ttl).toBe(300)
+  })
 })

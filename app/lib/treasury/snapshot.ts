@@ -17,7 +17,7 @@ import { resolveToggle } from '@/app/lib/settings/toggles'
 import { defaultClientFactory, readChain, readTokenMeta, type ClientFactory, type RawHolding, type WalletChainData } from './balances'
 import { CHAIN_KEYS, CHAINS, type ChainKey } from './chains'
 import { parseExtraTokens, parseWallets, type ExtraToken, type TreasuryConfig, type WalletConfig } from './config'
-import { fetchPrices, PRICE_SOURCE, type PriceMap } from './prices'
+import { fetchPrices, MAX_PRICE_AGE_SECONDS, PRICE_SOURCE, type PriceMap } from './prices'
 import { builtInTokens, type TokenDef } from './tokens'
 
 export const CHAIN_BUDGET_MS = 8_000
@@ -86,8 +86,24 @@ export interface TreasurySnapshot {
 
 interface LastGood {
   chains: Record<string, { asOf: string; data: WalletChainData }>
-  prices: PriceMap
+  /** Per price: when it was fetched or quoted. An old-shape plain number has no time and is never reused. */
+  prices: Record<string, { usd: number; at: string } | number>
   pricesAsOf: string | null
+}
+
+/** The last-good prices that are young enough to reuse (restricted to `ids` when given), and the oldest `at` among them. */
+function reusablePrices(stored: LastGood['prices'], ids: Iterable<string> | null, nowMs: number): { prices: PriceMap; oldestAt: string | null } {
+  const prices: PriceMap = {}
+  let oldest: number | null = null
+  for (const id of ids ?? Object.keys(stored)) {
+    const p = stored[id]
+    if (!p || typeof p !== 'object') continue
+    const at = Date.parse(p.at)
+    if (!Number.isFinite(at) || nowMs - at > MAX_PRICE_AGE_SECONDS * 1000) continue
+    prices[id] = p.usd
+    if (oldest === null || at < oldest) oldest = at
+  }
+  return { prices, oldestAt: oldest === null ? null : new Date(oldest).toISOString() }
 }
 
 export interface TreasuryCache {
@@ -301,29 +317,36 @@ async function buildFresh(config: TreasuryConfig, deps: Required<Pick<SnapshotDe
   const ids = new Set<string>()
   for (const [id, e] of entries) for (const h of e.data.holdings) ids.add(priceId(id.split(':')[0] as ChainKey, h))
   let prices: PriceMap = {}
+  let fetched: PriceMap = {}
+  const times: Record<string, number> = {}
   let pricesStale = false
-  let pricesFresh = false
+  let pricesAsOf: string | null = null
   try {
-    prices = await deps.fetchPrices([...ids])
-    pricesFresh = true
-    // An id the price service omitted: use the earlier price, and say so.
-    const filled: PriceMap = {}
-    for (const id of ids) if (!(id in prices) && id in last.prices) filled[id] = last.prices[id]
-    if (Object.keys(filled).length > 0) {
-      prices = { ...prices, ...filled }
-      pricesStale = true
-    }
+    fetched = await deps.fetchPrices([...ids], { times })
+    prices = { ...fetched }
+    // An id the price service omitted: use an earlier price only while it is under 24 h old, and say so.
+    const missing = [...ids].filter((id) => !(id in fetched))
+    const reuse = reusablePrices(last.prices, missing, nowMs)
+    prices = { ...prices, ...reuse.prices }
+    pricesStale = missing.length > 0
+    pricesAsOf = reuse.oldestAt ?? nowIso
   } catch {
-    prices = last.prices
+    const reuse = reusablePrices(last.prices, ids, nowMs)
+    prices = reuse.prices
     pricesStale = ids.size > 0
+    pricesAsOf = reuse.oldestAt
   }
 
-  const snapshot = buildSnapshot({ wallets: config.wallets, entries, prices, pricesStale, pricesAsOf: pricesFresh && !pricesStale ? nowIso : last.pricesAsOf ?? (pricesFresh ? nowIso : null), minUsd: config.minUsd, now: new Date(nowMs) })
-  if (anyFresh || pricesFresh) {
+  const snapshot = buildSnapshot({ wallets: config.wallets, entries, prices, pricesStale, pricesAsOf, minUsd: config.minUsd, now: new Date(nowMs) })
+  const fetchedIds = Object.keys(fetched)
+  if (anyFresh || fetchedIds.length > 0) {
+    // Write back only prices that were actually fetched, each with its real time. Filled prices keep their old time.
+    const stored: LastGood['prices'] = { ...last.prices }
+    for (const id of fetchedIds) stored[id] = { usd: fetched[id], at: times[id] ? new Date(times[id] * 1000).toISOString() : nowIso }
     const next: LastGood = {
       chains: { ...last.chains, ...freshChains },
-      prices: pricesFresh ? { ...last.prices, ...prices } : last.prices,
-      pricesAsOf: pricesFresh ? nowIso : last.pricesAsOf,
+      prices: stored,
+      pricesAsOf: fetchedIds.length > 0 ? nowIso : last.pricesAsOf,
     }
     await cache.set(LASTGOOD_KEY, next, 0)
   }
@@ -354,7 +377,8 @@ async function buildFromLastGood(config: TreasuryConfig, cache: TreasuryCache, n
     }
   }
   if (entries.size === 0) return null
-  return buildSnapshot({ wallets: config.wallets, entries, prices: last.prices, pricesStale: true, pricesAsOf: last.pricesAsOf, minUsd: config.minUsd, now: new Date(nowMs) })
+  const reuse = reusablePrices(last.prices, null, nowMs)
+  return buildSnapshot({ wallets: config.wallets, entries, prices: reuse.prices, pricesStale: true, pricesAsOf: reuse.oldestAt, minUsd: config.minUsd, now: new Date(nowMs) })
 }
 
 export async function getTreasurySnapshot(deps: SnapshotDeps = {}): Promise<TreasurySnapshot | null> {
@@ -374,6 +398,7 @@ export async function getTreasurySnapshot(deps: SnapshotDeps = {}): Promise<Trea
   } catch {
     snap = await buildFromLastGood(config, cache, nowMs).catch(() => null)
   }
-  if (snap) await cache.set(key, snap, config.cacheMinutes * 60)
+  // A stale or partial snapshot is retried sooner than a clean one.
+  if (snap) await cache.set(key, snap, snap.partial || snap.pricesStale ? Math.min(config.cacheMinutes * 60, 300) : config.cacheMinutes * 60)
   return snap
 }

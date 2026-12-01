@@ -16,7 +16,7 @@ export type PriceMap = Record<string, number>
 
 export async function fetchPrices(
   ids: ReadonlyArray<string>,
-  opts: { fetch?: FetchLike; now?: number } = {},
+  opts: { fetch?: FetchLike; now?: number; times?: Record<string, number> } = {},
 ): Promise<PriceMap> {
   const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, { ...init, cache: 'no-store' }))
   const nowSec = Math.floor((opts.now ?? Date.now()) / 1000)
@@ -36,6 +36,8 @@ export async function fetchPrices(
         if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) continue
         if (typeof ts === 'number' && nowSec - ts > MAX_PRICE_AGE_SECONDS) continue
         out[id] = price
+        // DefiLlama's own timestamp (epoch seconds), when it gave one.
+        if (opts.times && typeof ts === 'number') opts.times[id] = ts
       }
     } finally {
       clearTimeout(timer)
