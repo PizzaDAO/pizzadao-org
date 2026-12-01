@@ -49,4 +49,21 @@ describe("TreasuryView", () => {
     expect(html).toContain("Balances unavailable right now");
     expect(html).not.toContain("$0");
   });
+
+  it("keeps the chain header with a dust note, and prints tiny amounts as <0.0001", () => {
+    const html = renderToStaticMarkup(
+      <TreasuryView
+        intro=""
+        snapshot={{
+          asOf: "2026-11-30T12:00:00.000Z", priceSource: "DefiLlama", pricesStale: true, pricesAsOf: "2026-11-30T11:00:00.000Z", totalUsd: 0, unpricedCount: 1, partial: false,
+          assets: [{ symbol: "X", amount: "0.00001", usd: null, partlyUnpriced: false, parts: [] }],
+          wallets: [{ label: "W", address: MAIN, note: "", usd: 0, unavailableChains: [], chains: [{ chain: "base", label: "Base", explorerUrl: "https://basescan.org/address/x", safe: null, usd: 0, holdings: [], hiddenDust: 2, stale: false, asOf: "" }] }],
+        }}
+      />,
+    );
+    expect(html).toContain("Base");
+    expect(html).toContain("Below the dust line");
+    expect(html).toContain("&lt;0.0001");
+    expect(html).toContain("earlier prices from 2026-11-30 11:00 UTC");
+  });
 });

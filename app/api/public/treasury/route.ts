@@ -14,7 +14,7 @@ export async function GET() {
     if (!cfg.publicEnabled || cfg.config.wallets.length === 0) return new Response('Not found', { status: 404 })
     const snapshot = await getTreasurySnapshot({ config: cfg.config })
     if (!snapshot) return Response.json({ error: 'Balances unavailable right now' }, { status: 503, headers: { 'Cache-Control': 'no-store' } })
-    return Response.json(snapshot, { headers: { 'Cache-Control': 'public, s-maxage=600, stale-while-revalidate=600' } })
+    return Response.json(snapshot, { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=60' } })
   } catch (e) {
     console.error('[treasury] json failed', e instanceof Error ? e.message : e)
     return new Response('Unavailable', { status: 503 })

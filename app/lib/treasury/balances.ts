@@ -11,7 +11,7 @@ import { createPublicClient, erc20Abi, fallback, http, parseAbi } from 'viem'
 import type { ChainDef } from './chains'
 import type { TokenDef } from './tokens'
 
-export const RPC_TIMEOUT_MS = 8_000
+export const RPC_TIMEOUT_MS = 3_500
 
 type CallResult = { status: 'success'; result: unknown } | { status: 'failure'; error: unknown }
 

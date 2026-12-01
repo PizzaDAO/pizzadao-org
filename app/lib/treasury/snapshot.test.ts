@@ -120,3 +120,67 @@ describe('getTreasurySnapshot', () => {
     expect(json).not.toMatch(/owners":\[/)
   })
 })
+
+describe('resilience', () => {
+  it('a hung cache does not hang the render', async () => {
+    vi.useFakeTimers()
+    const hung = { get: () => new Promise<never>(() => undefined), set: () => new Promise<never>(() => undefined) }
+    const p = getTreasurySnapshot(deps({ cache: hung }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    const s = await p
+    vi.useRealTimers()
+    expect(s?.totalUsd).toBe(2316.87)
+  })
+
+  it('on a build timeout, shows last-good figures all marked stale', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache }))
+    cache.store.delete(`treasury:snapshot:v1:${configHash(config)}`)
+    vi.useFakeTimers()
+    const hungClients = () => ({ multicall: () => new Promise<never>(() => undefined) })
+    const p = getTreasurySnapshot(deps({ cache, clientFactory: hungClients as never, fetchPrices: () => new Promise<never>(() => undefined) }))
+    await vi.advanceTimersByTimeAsync(30_000)
+    const s = (await p)!
+    vi.useRealTimers()
+    expect(s.pricesStale).toBe(true)
+    expect(s.totalUsd).toBe(2316.87)
+    expect(s.wallets.flatMap((w) => w.chains).every((c) => c.stale)).toBe(true)
+  })
+
+  it('null on a build timeout with no last-good data', async () => {
+    vi.useFakeTimers()
+    const hungClients = () => ({ multicall: () => new Promise<never>(() => undefined) })
+    const p = getTreasurySnapshot(deps({ cache: memoryCache(), clientFactory: hungClients as never }))
+    await vi.advanceTimersByTimeAsync(30_000)
+    const s = await p
+    vi.useRealTimers()
+    expect(s).toBeNull()
+  })
+
+  it('fills a price the service omitted from the earlier prices and flags it', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache }))
+    cache.store.delete(`treasury:snapshot:v1:${configHash(config)}`)
+    const s = (await getTreasurySnapshot(deps({ cache, fetchPrices: async (ids) => Object.fromEntries(ids.filter((i) => i !== 'coingecko:polygon-ecosystem-token').map((i) => [i, i.startsWith('coingecko:eth') ? 2000 : 1])) })))!
+    expect(s.pricesStale).toBe(true)
+    expect(s.pricesAsOf).toBe('2026-11-30T12:00:00.000Z')
+    expect(s.totalUsd).toBe(2316.87)
+  })
+
+  it('flags an asset whose amount is partly unpriced, and counts hidden dust', async () => {
+    const USDC_POLY = builtInTokens('polygon').find((t) => t.symbol === 'USDC')!.address
+    const cfg = { ...config, wallets: parseWallets(`A | ${MAIN} | base,polygon,ethereum`).items }
+    const cl = fakeClientFactory({
+      base: { wallets: { [MAIN]: { tokens: { [USDC_BASE]: BigInt(10_000_000) } } } },
+      polygon: { wallets: { [MAIN]: { tokens: { [USDC_POLY]: BigInt(5_000_000) } } } },
+      ethereum: { wallets: { [MAIN]: { native: BigInt('100000000000000') } } }, // 0.0001 ETH = $0.20 (dust)
+    })
+    const s = (await getTreasurySnapshot(deps({ config: cfg, clientFactory: cl, cache: memoryCache() })))!
+    const usdc = s.assets.find((a) => a.symbol === 'USDC')!
+    expect(usdc.partlyUnpriced).toBe(true)
+    expect(usdc.usd).toBe(10)
+    const eth = s.wallets[0].chains.find((c) => c.chain === 'ethereum')!
+    expect(eth.holdings).toEqual([])
+    expect(eth.hiddenDust).toBe(1)
+  })
+})

@@ -10,6 +10,10 @@ const usdFmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "US
 const usdFmt2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 const numFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
+const amt = (a: string) => {
+  const n = Number(a);
+  return n > 0 && n < 0.0001 ? "<0.0001" : numFmt.format(n);
+};
 const usd = (n: number | null) => (n === null ? "no price" : n >= 1000 ? usdFmt.format(n) : usdFmt2.format(n));
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const utc = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
@@ -19,7 +23,7 @@ function HoldingRow({ h }: { h: SnapshotHolding }) {
     <li className="flex items-baseline justify-between gap-3 text-[14px]">
       <span className="min-w-0">
         <span className="font-medium text-ink">{h.symbol}</span>{" "}
-        <span className="text-ink/60">{numFmt.format(Number(h.amount))}</span>
+        <span className="text-ink/60">{amt(h.amount)}</span>
         {h.priceUsd !== null && <span className="hidden text-ink/45 sm:inline"> @ {usd(h.priceUsd)}</span>}
       </span>
       <span className={h.usd === null ? "text-tomato" : "tabular-nums text-ink"}>{usd(h.usd)}</span>
@@ -28,7 +32,7 @@ function HoldingRow({ h }: { h: SnapshotHolding }) {
 }
 
 function ChainBlock({ c }: { c: SnapshotChain }) {
-  if (c.holdings.length === 0) return null;
+  if (c.holdings.length === 0 && c.hiddenDust === 0) return null;
   return (
     <div className="mt-4">
       <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink/60">
@@ -44,11 +48,15 @@ function ChainBlock({ c }: { c: SnapshotChain }) {
         {c.stale && <span className="rounded-full bg-tomato/10 px-2 py-0.5 text-tomato">as of {utc(c.asOf)}</span>}
         <span className="ml-auto tabular-nums text-ink/70">{usd(c.usd)}</span>
       </div>
-      <ul className="mt-2 grid gap-1.5 border-t border-ink/10 pt-2">
-        {c.holdings.map((h) => (
-          <HoldingRow key={`${h.symbol}:${h.token ?? "native"}`} h={h} />
-        ))}
-      </ul>
+      {c.holdings.length > 0 ? (
+        <ul className="mt-2 grid gap-1.5 border-t border-ink/10 pt-2">
+          {c.holdings.map((h) => (
+            <HoldingRow key={`${h.symbol}:${h.token ?? "native"}`} h={h} />
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 border-t border-ink/10 pt-2 text-[13px] text-ink/55">Below the dust line.</p>
+      )}
     </div>
   );
 }
@@ -69,8 +77,8 @@ function WalletCard({ w }: { w: SnapshotWallet }) {
       {w.chains.map((c) => (
         <ChainBlock key={c.chain} c={c} />
       ))}
-      {w.chains.every((c) => c.holdings.length === 0) && w.unavailableChains.length === 0 && (
-        <p className="mt-3 text-[13px] text-ink/55">Nothing above the dust line.</p>
+      {w.chains.every((c) => c.holdings.length === 0 && c.hiddenDust === 0) && w.unavailableChains.length === 0 && (
+        <p className="mt-3 text-[13px] text-ink/55">Nothing held on the tracked assets.</p>
       )}
       {w.unavailableChains.length > 0 && (
         <p className="mt-3 text-[12.5px] text-tomato">Could not read {w.unavailableChains.join(", ")} right now.</p>
@@ -107,7 +115,7 @@ export default function TreasuryView({ snapshot, intro }: Props) {
               </p>
               <p className="mt-2 text-[13px] text-ink/60">
                 as of {utc(snapshot.asOf)} · prices: {snapshot.priceSource}
-                {snapshot.pricesStale && " (earlier prices, the price service did not answer)"}
+                {snapshot.pricesStale && ` (earlier prices${snapshot.pricesAsOf ? ` from ${utc(snapshot.pricesAsOf)}` : ""}, the price service did not answer for some)`}
               </p>
               {snapshot.partial && <p className="mt-1 text-[13px] text-tomato">Some chains could not be read just now; their last known figures are marked.</p>}
               {snapshot.unpricedCount > 0 && (
@@ -133,12 +141,12 @@ export default function TreasuryView({ snapshot, intro }: Props) {
                   <li key={a.symbol} className="rounded-xl border border-ink/15 bg-white/60 px-4 py-3">
                     <div className="flex items-baseline justify-between gap-3 text-[15px]">
                       <span>
-                        <span className="font-medium">{a.symbol}</span> <span className="text-ink/60">{numFmt.format(Number(a.amount))}</span>
+                        <span className="font-medium">{a.symbol}</span> <span className="text-ink/60">{amt(a.amount)}</span>
                       </span>
-                      <span className={a.usd === null ? "text-tomato" : "tabular-nums"}>{usd(a.usd)}</span>
+                      <span className={a.usd === null ? "text-tomato" : "tabular-nums"}>{usd(a.usd)}{a.partlyUnpriced && <span className="text-tomato"> (partly unpriced)</span>}</span>
                     </div>
                     {a.parts.length > 1 && (
-                      <p className="mt-0.5 text-[12.5px] text-ink/55">{a.parts.map((p) => `${numFmt.format(Number(p.amount))} on ${p.label}`).join(" + ")}</p>
+                      <p className="mt-0.5 text-[12.5px] text-ink/55">{a.parts.map((p) => `${amt(p.amount)} on ${p.label}`).join(" + ")}</p>
                     )}
                   </li>
                 ))}

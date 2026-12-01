@@ -47,7 +47,7 @@ const RAW: Record<ChainKey, Array<[symbol: string, address: string, decimals: nu
 }
 
 export const BUILT_IN_TOKENS: TokenDef[] = (Object.keys(RAW) as ChainKey[]).flatMap((chain) =>
-  RAW[chain].map(([symbol, address, decimals]) => ({ chain, address: getAddress(address.toLowerCase()), symbol, decimals })),
+  RAW[chain].map(([symbol, address, decimals]) => ({ chain, address: getAddress(address), symbol, decimals })),
 )
 
 export function builtInTokens(chain: ChainKey): TokenDef[] {

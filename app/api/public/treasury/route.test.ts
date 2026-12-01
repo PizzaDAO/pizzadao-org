@@ -39,7 +39,7 @@ describe('GET /api/public/treasury', () => {
     mocks.getTreasurySnapshot.mockResolvedValue({ totalUsd: 5, wallets: [], assets: [] })
     const res = await GET()
     expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toContain('s-maxage=600')
+    expect(res.headers.get('cache-control')).toContain('s-maxage=60')
     expect(await res.json()).toEqual({ totalUsd: 5, wallets: [], assets: [] })
   })
 

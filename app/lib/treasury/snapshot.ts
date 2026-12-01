@@ -41,6 +41,8 @@ export interface SnapshotChain {
   safe: { threshold: number; owners: number; appUrl: string } | null
   usd: number
   holdings: SnapshotHolding[]
+  /** Holdings hidden because they are below the dust line. */
+  hiddenDust: number
   /** True when these are last-good figures from `asOf` because a fresh read failed. */
   stale: boolean
   asOf: string
@@ -59,8 +61,10 @@ export interface SnapshotWallet {
 export interface SnapshotAsset {
   symbol: string
   amount: string
-  /** null while unpriced. */
+  /** Sum of the priced part; null while nothing is priced. */
   usd: number | null
+  /** True when some of the amount has no price, so `usd` covers only part of it. */
+  partlyUnpriced: boolean
   parts: Array<{ chain: ChainKey; label: string; amount: string }>
 }
 
@@ -69,6 +73,8 @@ export interface TreasurySnapshot {
   priceSource: string
   /** True when prices come from an earlier snapshot because the price call failed. */
   pricesStale: boolean
+  /** When the prices in use were fetched (null if unknown). */
+  pricesAsOf: string | null
   /** Sum of priced holdings above the dust line. null when holdings exist but none could be priced. */
   totalUsd: number | null
   unpricedCount: number
@@ -148,11 +154,12 @@ export function buildSnapshot(input: {
   entries: Map<string, ChainEntry>
   prices: PriceMap
   pricesStale: boolean
+  pricesAsOf?: string | null
   minUsd: number
   now: Date
 }): TreasurySnapshot {
   const { wallets, entries, prices, minUsd } = input
-  const assets = new Map<string, { symbol: string; amount: number; usd: number | null; parts: SnapshotAsset['parts'] }>()
+  const assets = new Map<string, { symbol: string; amount: number; usd: number | null; priced: number; unpriced: number; parts: SnapshotAsset['parts'] }>()
   let total = 0
   let anyHolding = false
   let anyPriced = false
@@ -174,21 +181,27 @@ export function buildSnapshot(input: {
       const def = CHAINS[chain]
       const holdings: SnapshotHolding[] = []
       let chainUsd = 0
+      let hiddenDust = 0
       for (const h of entry.data.holdings) {
         const amount = amountOf(h)
         const price = prices[priceId(chain, h)]
         const hasPrice = typeof price === 'number'
         const usd = hasPrice ? round2(Number(amount) * price) : null
-        if (hasPrice && usd! < minUsd) continue
+        if (hasPrice && usd! < minUsd) {
+          hiddenDust++
+          continue
+        }
         anyHolding = true
         holdings.push({ symbol: h.symbol, token: h.token, amount, priceUsd: hasPrice ? price : null, usd })
-        const a = assets.get(h.symbol) ?? { symbol: h.symbol, amount: 0, usd: null, parts: [] }
+        const a = assets.get(h.symbol) ?? { symbol: h.symbol, amount: 0, usd: null, priced: 0, unpriced: 0, parts: [] }
         a.amount += Number(amount)
         a.parts.push({ chain, label: def.label, amount })
         if (usd === null) {
           unpriced++
+          a.unpriced++
         } else {
           anyPriced = true
+          a.priced++
           chainUsd += usd
           a.usd = (a.usd ?? 0) + usd
         }
@@ -206,6 +219,7 @@ export function buildSnapshot(input: {
           : null,
         usd: chainUsd,
         holdings,
+        hiddenDust,
         stale: entry.stale,
         asOf: entry.asOf,
       })
@@ -219,6 +233,7 @@ export function buildSnapshot(input: {
       symbol: a.symbol,
       amount: String(Math.round(a.amount * 1e6) / 1e6),
       usd: a.usd === null ? null : round2(a.usd),
+      partlyUnpriced: a.unpriced > 0 && a.priced > 0,
       parts: a.parts,
     }))
     .sort((x, y) => (y.usd ?? -1) - (x.usd ?? -1))
@@ -227,6 +242,7 @@ export function buildSnapshot(input: {
     asOf: input.now.toISOString(),
     priceSource: PRICE_SOURCE,
     pricesStale: input.pricesStale,
+    pricesAsOf: input.pricesAsOf ?? null,
     totalUsd: anyHolding && !anyPriced ? null : round2(total),
     unpricedCount: unpriced,
     wallets: outWallets,
@@ -237,7 +253,7 @@ export function buildSnapshot(input: {
 
 /** Reads every chain and prices, falling back to last-good. Null when nothing could be read at all. */
 async function buildFresh(config: TreasuryConfig, deps: Required<Pick<SnapshotDeps, 'clientFactory' | 'fetchPrices'>>, cache: TreasuryCache, nowMs: number): Promise<TreasurySnapshot | null> {
-  const last = (await cache.get<LastGood>(LASTGOOD_KEY).catch(() => null)) ?? { chains: {}, prices: {}, pricesAsOf: null }
+  const last = (await cache.get<LastGood>(LASTGOOD_KEY)) ?? { chains: {}, prices: {}, pricesAsOf: null }
   const nowIso = new Date(nowMs).toISOString()
   const entries = new Map<string, ChainEntry>()
   const freshChains: LastGood['chains'] = {}
@@ -290,12 +306,19 @@ async function buildFresh(config: TreasuryConfig, deps: Required<Pick<SnapshotDe
   try {
     prices = await deps.fetchPrices([...ids])
     pricesFresh = true
+    // An id the price service omitted: use the earlier price, and say so.
+    const filled: PriceMap = {}
+    for (const id of ids) if (!(id in prices) && id in last.prices) filled[id] = last.prices[id]
+    if (Object.keys(filled).length > 0) {
+      prices = { ...prices, ...filled }
+      pricesStale = true
+    }
   } catch {
     prices = last.prices
     pricesStale = ids.size > 0
   }
 
-  const snapshot = buildSnapshot({ wallets: config.wallets, entries, prices, pricesStale, minUsd: config.minUsd, now: new Date(nowMs) })
+  const snapshot = buildSnapshot({ wallets: config.wallets, entries, prices, pricesStale, pricesAsOf: pricesFresh && !pricesStale ? nowIso : last.pricesAsOf ?? (pricesFresh ? nowIso : null), minUsd: config.minUsd, now: new Date(nowMs) })
   if (anyFresh || pricesFresh) {
     const next: LastGood = {
       chains: { ...last.chains, ...freshChains },
@@ -307,12 +330,39 @@ async function buildFresh(config: TreasuryConfig, deps: Required<Pick<SnapshotDe
   return snapshot
 }
 
+export const CACHE_TIMEOUT_MS = 2_000
+
+/** A hung or failing KV must not hang the render: reads become null, writes are dropped. */
+function guardCache(c: TreasuryCache): TreasuryCache {
+  return {
+    get: <T,>(key: string) => withTimeout(c.get<T>(key), CACHE_TIMEOUT_MS).catch(() => null),
+    set: async <T,>(key: string, value: T, ttl: number) => {
+      await withTimeout(c.set(key, value, ttl), CACHE_TIMEOUT_MS).catch(() => undefined)
+    },
+  }
+}
+
+/** The build ran out of time: show the last good reads, all marked stale. Null when there are none. */
+async function buildFromLastGood(config: TreasuryConfig, cache: TreasuryCache, nowMs: number): Promise<TreasurySnapshot | null> {
+  const last = await cache.get<LastGood>(LASTGOOD_KEY)
+  if (!last) return null
+  const entries = new Map<string, ChainEntry>()
+  for (const w of config.wallets) {
+    for (const chain of w.chains) {
+      const id = `${chain}:${w.address}`
+      if (last.chains[id]) entries.set(id, { data: last.chains[id].data, asOf: last.chains[id].asOf, stale: true })
+    }
+  }
+  if (entries.size === 0) return null
+  return buildSnapshot({ wallets: config.wallets, entries, prices: last.prices, pricesStale: true, pricesAsOf: last.pricesAsOf, minUsd: config.minUsd, now: new Date(nowMs) })
+}
+
 export async function getTreasurySnapshot(deps: SnapshotDeps = {}): Promise<TreasurySnapshot | null> {
   const config = deps.config ?? (await loadTreasuryConfig()).config
   if (config.wallets.length === 0) return null
-  const cache = deps.cache ?? defaultCache
+  const cache = guardCache(deps.cache ?? defaultCache)
   const key = `treasury:snapshot:v1:${configHash(config)}`
-  const cached = await cache.get<TreasurySnapshot>(key).catch(() => null)
+  const cached = await cache.get<TreasurySnapshot>(key)
   if (cached) return cached
   const nowMs = (deps.now ?? Date.now)()
   let snap: TreasurySnapshot | null = null
@@ -322,8 +372,8 @@ export async function getTreasurySnapshot(deps: SnapshotDeps = {}): Promise<Trea
       BUILD_BUDGET_MS,
     )
   } catch {
-    snap = null
+    snap = await buildFromLastGood(config, cache, nowMs).catch(() => null)
   }
-  if (snap) await cache.set(key, snap, config.cacheMinutes * 60).catch(() => undefined)
+  if (snap) await cache.set(key, snap, config.cacheMinutes * 60)
   return snap
 }
