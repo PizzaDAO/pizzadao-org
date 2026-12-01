@@ -195,7 +195,8 @@ describe('summary generation', () => {
     { discordId: ANN, startMs: 65_000, endMs: 70_000, text: 'We ship on Friday' },
     { discordId: BOB, startMs: 3_725_000, endMs: 3_730_000, text: 'I will test it' },
   ]
-  const good = { title: 'Release planning', summary: 'They ship Friday.', actionItems: [{ text: 'Test', owner: 'Bob', suggestedBy: 'Ann' }], chapters: [{ startMs: 65_000, title: 'Release' }] }
+  const good = { title: 'Release planning', summary: 'They ship Friday.', actionItems: [{ text: 'Test', owner: 'Bob', suggestedBy: 'Ann' }], chapters: [{ start: '01:05', title: 'Release' }] }
+  const stored = { ...good, chapters: [{ startMs: 65_000, title: 'Release' }] }
 
   it('labels lines [mm:ss] Name: text in time order', () => {
     const text = buildTranscriptText([...segments].reverse(), { [ANN]: 'Ann', [BOB]: 'Bob' })
@@ -211,11 +212,17 @@ describe('summary generation', () => {
   it('calls the model with the grounded prompt and returns validated output', async () => {
     m(generateText).mockResolvedValue({ output: good })
     const out = await generateCallSummary(segments, { [ANN]: 'Ann', [BOB]: 'Bob' })
-    expect(out).toEqual(good)
+    expect(out).toEqual(stored)
     const arg = m(generateText).mock.calls[0][0]
     expect(arg.model).toBe('anthropic/claude-sonnet-5.5')
     expect(arg.system).toBe(`${SUMMARY_SYSTEM_PROMPT}\n\n${spellingsHint(normalizeKeyterms(TRANSCRIPTION_KEYTERMS_DEFAULT.split('\n')))}`)
     expect(arg.prompt).toContain('[01:05] Ann: We ship on Friday')
+  })
+
+  it('turns "14:38" into 878000 ms and applies the call duration', async () => {
+    m(generateText).mockResolvedValue({ output: { ...good, chapters: [{ start: '14:38', title: 'A' }, { start: '1:30:00', title: 'past the end' }, { start: '0:05', title: 'first' }] } })
+    const out = await generateCallSummary(segments, {}, undefined, { durationMs: 3_600_000 })
+    expect(out.chapters).toEqual([{ startMs: 5_000, title: 'first' }, { startMs: 878_000, title: 'A' }])
   })
 
   it('tells the model the call language when it is known', async () => {
@@ -240,6 +247,15 @@ describe('summary generation', () => {
     const arg = writes()[0][0]
     expect(arg.data).toMatchObject({ title: 'Release planning', summary: 'They ship Friday.', status: 'IN_REVIEW' })
     expect(arg.where).toEqual({ id: 'rec1', status: { not: 'REJECTED' } })
+  })
+
+  it('passes the call duration (durationSec * 1000) so chapters past the end are dropped', async () => {
+    m(generateText).mockResolvedValue({ output: { ...good, chapters: [{ start: '01:05', title: 'in' }, { start: '10:00', title: 'out' }] } })
+    db.callRecording.findUnique.mockResolvedValue({ id: 'rec1', status: 'PROCESSING', durationSec: 120, transcript: segments, speakers: [{ discordId: ANN, displayName: 'Ann' }] })
+    db.callRecording.updateMany.mockResolvedValue({ count: 1 })
+    expect(await generateAndStoreSummary('rec1')).toBe(true)
+    expect(writes()[0][0].data.chapters).toEqual([{ startMs: 65_000, title: 'in' }])
+    expect(db.callRecording.findUnique.mock.calls[0][0].select.durationSec).toBe(true)
   })
 
   it('merges action items confirmed during the call, without duplicates and respecting redactions', async () => {
@@ -351,7 +367,7 @@ describe('summary generation', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     m(generateText).mockRejectedValueOnce(new Error('Free tier users do not have access to this model')).mockResolvedValueOnce({ output: good })
     const out = await generateCallSummary(segments, { [ANN]: 'Ann', [BOB]: 'Bob' })
-    expect(out).toEqual(good)
+    expect(out).toEqual(stored)
     expect(m(generateText)).toHaveBeenCalledTimes(2)
     expect(m(generateText).mock.calls[0][0].model).toBe('anthropic/claude-sonnet-5.5')
     const second = m(generateText).mock.calls[1][0].model as { modelId?: string; provider?: string }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeChapters, parseClockToMs } from './chapters'
+import { describeChapters, isLiveCard, normalizeChapters, parseClockToMs } from './chapters'
 
 describe('parseClockToMs', () => {
   it('parses mm:ss and h:mm:ss', () => {
@@ -29,11 +29,8 @@ describe('normalizeChapters', () => {
   it('drops duplicate start times, keeping the first', () => {
     expect(normalizeChapters([{ start: '5:00', title: 'first' }, { start: '05:00', title: 'second' }], dur)).toEqual([{ startMs: 300_000, title: 'first' }])
   })
-  it('handles older numeric responses, clamping negatives', () => {
-    expect(normalizeChapters([{ startMs: 120_000, title: 'a' }, { start: -5, title: 'b' }, { start: 9e9, title: 'c' }], dur)).toEqual([
-      { startMs: 0, title: 'b' },
-      { startMs: 120_000, title: 'a' },
-    ])
+  it('drops numeric starts (the model must send clock strings)', () => {
+    expect(normalizeChapters([{ start: 120_000, title: 'a' }, { startMs: 5, title: 'b' }], dur)).toEqual([])
   })
   it('drops unreadable or untitled entries and tolerates junk', () => {
     expect(normalizeChapters([{ start: 'soon', title: 'x' }, { start: '1:00', title: ' ' }, null, 5], dur)).toEqual([])
@@ -42,5 +39,27 @@ describe('normalizeChapters', () => {
   it('has no upper bound when the duration is unknown', () => {
     expect(normalizeChapters([{ start: '9:59:59', title: 'x' }], null)).toHaveLength(1)
     expect(normalizeChapters([{ start: '9:59:59', title: 'x' }], 0)).toHaveLength(1)
+  })
+})
+
+describe('isLiveCard', () => {
+  const now = Date.parse('2026-12-10T00:00:00Z')
+  it('is false without a posted card', () => {
+    expect(isLiveCard(null, now)).toBe(false)
+    expect(isLiveCard({ messageId: null, resolvedAt: null }, now)).toBe(false)
+  })
+  it('is true when unresolved or resolved within 3 days', () => {
+    expect(isLiveCard({ messageId: 'm', resolvedAt: null }, now)).toBe(true)
+    expect(isLiveCard({ messageId: 'm', resolvedAt: new Date(now - 86_400_000) }, now)).toBe(true)
+  })
+  it('is false once resolved longer than 3 days ago', () => {
+    expect(isLiveCard({ messageId: 'm', resolvedAt: new Date(now - 4 * 86_400_000) }, now)).toBe(false)
+  })
+})
+
+describe('describeChapters', () => {
+  it('shows count, first and last start only', () => {
+    expect(describeChapters([{ startMs: 0, title: 'x' }, { startMs: 3_723_000, title: 'y' }])).toBe('2 chapters, first 00:00, last 1:02:03')
+    expect(describeChapters(null)).toBe('0 chapters')
   })
 })

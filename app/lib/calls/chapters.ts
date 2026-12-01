@@ -23,8 +23,7 @@ export function parseClockToMs(input: unknown): number | null {
 }
 
 /**
- * Model chapters to stored chapters: parse `start` (clock string; an older-format number is taken as
- * milliseconds), clamp to [0, durationMs], drop chapters starting after the end, sort ascending and
+ * Model chapters to stored chapters: parse `start` (clock string; anything else is dropped), clamp to [0, durationMs], drop chapters starting after the end, sort ascending and
  * drop duplicate start times. Unreadable entries are dropped. durationMs null/0 means no upper bound.
  */
 export function normalizeChapters(raw: unknown, durationMs?: number | null): Chapter[] {
@@ -33,17 +32,32 @@ export function normalizeChapters(raw: unknown, durationMs?: number | null): Cha
   const out: Chapter[] = []
   for (const c of raw) {
     if (!c || typeof c !== 'object') continue
-    const { start, startMs, title } = c as { start?: unknown; startMs?: unknown; title?: unknown }
+    const { start, title } = c as { start?: unknown; title?: unknown }
     const t = typeof title === 'string' ? title.trim() : ''
     if (!t) continue
-    const v = start ?? startMs
-    let ms: number | null = null
-    if (typeof v === 'number') ms = Number.isFinite(v) ? Math.round(v) : null
-    else ms = parseClockToMs(v)
+    const ms = parseClockToMs(start)
     if (ms === null) continue
     if (max !== null && ms > max) continue
-    out.push({ startMs: Math.max(0, ms), title: t })
+    out.push({ startMs: ms, title: t })
   }
   out.sort((a, b) => a.startMs - b.startMs)
   return out.filter((c, i) => i === 0 || c.startMs !== out[i - 1].startMs)
+}
+
+/** A Discord card the card sweeps keep re-rendering: unresolved, or resolved within the last 3 days (sweeps recheck for 2). */
+export function isLiveCard(card: { messageId?: string | null; resolvedAt?: Date | null } | null | undefined, now = Date.now()): boolean {
+  if (!card?.messageId) return false
+  return !card.resolvedAt || card.resolvedAt.getTime() > now - 3 * 86_400_000
+}
+
+/** "n chapters, first mm:ss, last mm:ss" (no titles) for dry-run output. */
+export function describeChapters(chapters: unknown): string {
+  const list = (Array.isArray(chapters) ? chapters : []).filter((c): c is { startMs: number } => typeof (c as { startMs?: unknown })?.startMs === 'number')
+  if (!list.length) return '0 chapters'
+  const clock = (ms: number) => {
+    const t = Math.floor(Math.max(0, ms) / 1000)
+    const p = (n: number) => String(n).padStart(2, '0')
+    return t >= 3600 ? `${Math.floor(t / 3600)}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}` : `${p(Math.floor(t / 60))}:${p(t % 60)}`
+  }
+  return `${list.length} chapters, first ${clock(list[0].startMs)}, last ${clock(list[list.length - 1].startMs)}`
 }
