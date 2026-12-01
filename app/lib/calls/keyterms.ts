@@ -20,22 +20,44 @@ export function estimateKeytermTokens(term: string): number {
   return other + Math.ceil(ascii / 3) + 1
 }
 
-/** Trim, drop blanks, control characters, over-long terms and duplicates (any case); skip what exceeds the limits. */
-export function normalizeKeyterms(raw: unknown): string[] {
+/** Trim, strip control characters, drop blanks, over-long terms and duplicates (any case); `accept` adds a limit on what is kept so far. */
+function cleanTerms(raw: unknown, accept: (kept: string[], term: string) => boolean): string[] {
   if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
   const out: string[] = []
-  let tokens = 0
   for (const v of raw) {
     if (typeof v !== 'string') continue
     const t = v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
-    if (!t || t.length > MAX_KEYTERM_CHARS || seen.has(t.toLowerCase())) continue
-    if (out.length >= MAX_KEYTERMS || tokens + estimateKeytermTokens(t) > MAX_KEYTERM_TOKENS) continue
+    if (!t || t.length > MAX_KEYTERM_CHARS || seen.has(t.toLowerCase()) || !accept(out, t)) continue
     seen.add(t.toLowerCase())
     out.push(t)
-    tokens += estimateKeytermTokens(t)
   }
   return out
+}
+
+/** Cleaned terms within the Deepgram limits (count and token budget); skips what exceeds them. */
+export function normalizeKeyterms(raw: unknown): string[] {
+  let tokens = 0
+  return cleanTerms(raw, (kept, t) => {
+    const n = estimateKeytermTokens(t)
+    if (kept.length >= MAX_KEYTERMS || tokens + n > MAX_KEYTERM_TOKENS) return false
+    tokens += n
+    return true
+  })
+}
+
+/** The summary prompt's own limits: far looser than Deepgram's, since an LLM reads the whole list. */
+export const MAX_SPELLING_TERMS = 400
+export const MAX_SPELLING_CHARS = 3000
+
+/** Same cleaning as normalizeKeyterms, but capped for the summary's spellings hint instead of Deepgram. */
+export function normalizeSpellingTerms(raw: unknown): string[] {
+  let chars = 0
+  return cleanTerms(raw, (kept, t) => {
+    if (kept.length >= MAX_SPELLING_TERMS || chars + t.length + 2 > MAX_SPELLING_CHARS) return false
+    chars += t.length + 2
+    return true
+  })
 }
 
 /** Whisper's prompt field holds about 224 tokens; stay far below it (same conservative estimate as above). */
