@@ -20,7 +20,13 @@ function tryFile(base) {
   return null;
 }
 
+// The app imports JSON without `with { type: "json" }` (the bundler allows it); plain node needs the attribute.
 export async function resolve(specifier, context, nextResolve) {
+  const r = await resolveInner(specifier, context, nextResolve);
+  return r?.url?.endsWith(".json") ? { ...r, importAttributes: { ...(r.importAttributes ?? context.importAttributes), type: "json" } } : r;
+}
+
+async function resolveInner(specifier, context, nextResolve) {
   let base = null;
   if (specifier.startsWith("@/")) {
     base = path.join(ROOT, specifier.slice(2));

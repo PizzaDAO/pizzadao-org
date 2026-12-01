@@ -39,7 +39,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   maxState.value = 50
   maxState.fail = false
-  db.$transaction = vi.fn(async (ops: unknown[]) => ops)
+  db.$transaction = vi.fn(async (arg: unknown) => (typeof arg === 'function' ? arg(prisma) : arg))
+  db.callSpeaker.updateMany.mockResolvedValue({ count: 1 })
 })
 
 describe('speaker names', () => {
@@ -93,6 +94,12 @@ describe('setSpeakerLabel', () => {
     expect(db.callSpeaker.updateMany.mock.calls[0][0].data).toEqual({ displayName: 'Ann Member', linkedDiscordId: '111111111111111111' })
     await setSpeakerLabel('r1', 'xs:2', {})
     expect(db.callSpeaker.updateMany.mock.calls[1][0].data).toEqual({ displayName: null, linkedDiscordId: null })
+  })
+  it('reports not-found and stamps nothing when the speaker row vanished meanwhile', async () => {
+    db.callRecording.findUnique.mockResolvedValue(rec())
+    db.callSpeaker.updateMany.mockResolvedValue({ count: 0 })
+    expect(await setSpeakerLabel('r1', 'xs:2', { displayName: 'Ann' })).toBe('not-found')
+    expect(db.callRecording.update).not.toHaveBeenCalled()
   })
   it('sends a published call back to review', async () => {
     db.callRecording.findUnique.mockResolvedValue(rec({ status: 'PUBLISHED' }))

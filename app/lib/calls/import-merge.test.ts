@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('@/app/lib/db', () => ({ prisma: {} }))
 
-import { MAX_TURN_CHARS, chunkText, mergeTranscript, parseRttm, parseWhisperJson, speakerFor, UNKNOWN_SPEAKER, type DiarTurn, type WhisperSeg } from './import-merge'
+import { MAX_TURN_CHARS, chunkText, hasVadTokenDrift, mergeTranscript, parseRttm, parseWhisperJson, speakerFor, UNKNOWN_SPEAKER, type DiarTurn, type WhisperSeg } from './import-merge'
 
 const tok = (text: string, startMs: number, endMs: number, p = 0.9) => ({ text, startMs, endMs, p })
 const seg = (startMs: number, endMs: number, text: string, tokens = [] as WhisperSeg['tokens']): WhisperSeg => ({ startMs, endMs, text, tokens })
@@ -39,6 +39,53 @@ describe('parseWhisperJson', () => {
     expect(out[0].tokens.map((t) => t.text)).toEqual([' Hello', ' there'])
     expect(out[0].avgLogprob).toBeLessThan(0)
     expect(parseWhisperJson(null)).toEqual([])
+  })
+})
+
+describe('parseWhisperJson with --vad output (token times on the speech-only timeline)', () => {
+  // Shape of whisper.cpp 1.9.5 `--vad -ojf`: segment offsets are on the recording's timeline, token offsets are
+  // not (they are on the compressed timeline, so they lag further behind the later the segment is).
+  const tok = (text: string, from: number, to: number) => ({ text, offsets: { from, to }, p: 0.9 })
+  const vadJson = {
+    transcription: [
+      { offsets: { from: 60_000, to: 64_000 }, text: ' Hello there', tokens: [tok('[_BEG_]', 0, 0), tok(' Hello', 0, 1_000), tok(' there', 1_000, 4_000)] },
+      { offsets: { from: 600_000, to: 603_000 }, text: ' Second part', tokens: [tok(' Second', 4_000, 5_500), tok(' part', 5_500, 7_000)] },
+      { offsets: { from: 1_200_000, to: 1_202_000 }, text: ' The end', tokens: [tok(' The', 7_000, 8_000), tok(' end', 8_000, 30_000)] },
+    ],
+  }
+
+  it('moves tokens onto their segment and clamps them to it', () => {
+    const out = parseWhisperJson(vadJson)
+    expect(out.map((s) => s.tokens.map((t) => [t.startMs, t.endMs]))).toEqual([
+      [[60_000, 61_000], [61_000, 64_000]],
+      [[600_000, 601_500], [601_500, 603_000]],
+      [[1_200_000, 1_201_000], [1_201_000, 1_202_000]], // the last token ran past the segment: clamped
+    ])
+    expect(hasVadTokenDrift(out)).toBe(false)
+  })
+
+  it('keeps the old (VAD-timeline) token times when asked, to reproduce an earlier import', () => {
+    const out = parseWhisperJson(vadJson, { retime: false })
+    expect(out[2].tokens[0].startMs).toBe(7_000)
+    expect(hasVadTokenDrift(out)).toBe(true)
+  })
+
+  it('leaves no-VAD output alone (small lead-ins are normal)', () => {
+    const json = { transcription: [{ offsets: { from: 1_000, to: 3_000 }, text: ' Hi you', tokens: [tok(' Hi', 600, 1_800), tok(' you', 1_800, 3_000)] }] }
+    expect(parseWhisperJson(json)[0].tokens.map((t) => t.startMs)).toEqual([600, 1_800])
+  })
+
+  it('merged lines then end where the recording does and meet the speaker turns', () => {
+    const turns: DiarTurn[] = [
+      { startMs: 59_500, endMs: 64_500, speaker: 'A' },
+      { startMs: 599_000, endMs: 603_500, speaker: 'B' },
+      { startMs: 1_199_000, endMs: 1_203_000, speaker: 'A' },
+    ]
+    const fixed = mergeTranscript({ segments: parseWhisperJson(vadJson), turns, durationMs: 1_300_000 })
+    expect(fixed.segments.map((s) => [s.discordId, s.startMs])).toEqual([['xs:1', 60_000], ['xs:2', 600_000], ['xs:1', 1_200_000]])
+    expect(fixed.stats.unattributed).toBe(0)
+    const old = mergeTranscript({ segments: parseWhisperJson(vadJson, { retime: false }), turns, durationMs: 1_300_000 })
+    expect(Math.max(...old.segments.map((s) => s.endMs))).toBeLessThan(31_000)
   })
 })
 
