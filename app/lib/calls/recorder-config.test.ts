@@ -77,6 +77,16 @@ describe('recorder config: transcription keyterms', () => {
     expect(summarySystemPrompt(settings)).toContain('ETHDenver, Devcon')
     expect(summarySystemPrompt({ get: () => '' } as unknown as Settings)).not.toContain('Spellings')
   })
+  it('summary prompt keeps terms past the Deepgram cap, up to its own limit', async () => {
+    const { summarySystemPrompt } = await import('./summarize')
+    const terms = Array.from({ length: 150 }, (_, i) => `Term${i}`)
+    const settings = { get: (k: string) => (k === 'calls.transcriptionTerms' ? terms.join('\n') : '') } as unknown as Settings
+    expect(summarySystemPrompt(settings)).toContain(terms.join(', '))
+    const huge = Array.from({ length: 500 }, (_, i) => `T${i}`)
+    const prompt = summarySystemPrompt({ get: (k: string) => (k === 'calls.transcriptionTerms' ? huge.join('\n') : '') } as unknown as Settings)
+    expect(prompt).toContain('T399')
+    expect(prompt).not.toContain('T400,')
+  })
 })
 
 describe('whisper prompt from the terms', () => {

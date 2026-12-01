@@ -8,7 +8,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { z, ZodError } from 'zod'
 import { normalizeChapters, type Chapter } from './chapters'
 import type { TranscriptSegment } from './ingest-schema'
-import { normalizeKeyterms } from './keyterms'
+import { normalizeSpellingTerms } from './keyterms'
 import { importedSpeakerNumber } from './speaker-labels'
 import { actionRulesConfigFrom, actionRulesPrompt, applyRosterRules, markEcho, transcriptLine } from './action-rules'
 import { loadSettings, type Settings } from '@/app/lib/settings'
@@ -80,7 +80,7 @@ export function spellingsHint(terms: readonly string[]): string {
 
 export function summarySystemPrompt(settings?: Settings, base: string = SUMMARY_SYSTEM_PROMPT): string {
   const extra = settings ? String(settings.get('calls.summaryPromptExtra') ?? '').trim() : ''
-  const terms = settings ? normalizeKeyterms(String(settings.get('calls.transcriptionTerms') ?? '').split('\n')) : []
+  const terms = settings ? normalizeSpellingTerms(String(settings.get('calls.transcriptionTerms') ?? '').split('\n')) : []
   const rules = actionRulesConfigFrom(settings)
   return [base, rules.rules ? actionRulesPrompt(rules.botNames) : '', spellingsHint(terms), extra].filter(Boolean).join('\n\n')
 }
