@@ -19,7 +19,8 @@
  *   node scripts/calls/backfill-chapters.mjs                                   # dry run (calls the model)
  *   node scripts/calls/backfill-chapters.mjs --id <recordingId>                # one call
  *   node scripts/calls/backfill-chapters.mjs --apply --backup <file.json>      # write; backup of old chapters required
- *   Options: --limit N, --include-edited
+ *   Options: --limit N, --include-edited,
+ *   --show-titles (print old and new chapter titles per call: summary-level text, not transcript; keep the output local)
  *
  * Needs DATABASE_URL and AI Gateway credentials (AI_GATEWAY_API_KEY locally).
  */
@@ -31,7 +32,7 @@ import { parseArgs, die, loadDotenv } from "../unbelievaboat/args.mjs";
 ensureTsRuntime(import.meta.url);
 loadDotenv(createRequire(import.meta.url));
 
-const args = parseArgs(process.argv.slice(2), { booleans: ["apply", "help", "include-edited"] });
+const args = parseArgs(process.argv.slice(2), { booleans: ["apply", "help", "include-edited", "show-titles"] });
 if (args.help) {
   console.log(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]);
   process.exit(0);
@@ -54,7 +55,7 @@ const recs = await prisma.callRecording.findMany({
   where: { status: { in: ["PUBLISHED", "IN_REVIEW"] }, ...(only ? { id: only } : {}) },
   orderBy: { startedAt: "asc" },
   select: {
-    id: true, status: true, durationSec: true, transcript: true, chapters: true, updatedAt: true, summaryEditedAt: true,
+    id: true, status: true, durationSec: true, transcriptLanguage: true, transcript: true, chapters: true, updatedAt: true, summaryEditedAt: true,
     redactedSpeakerIds: true, redactedSegmentIds: true, speakers: { select: { discordId: true, displayName: true } },
     reviewCard: { select: { messageId: true, resolvedAt: true } },
   },
@@ -78,9 +79,14 @@ for (const r of recs) {
   const segments = visibleSegments(r.transcript, r.redactedSpeakerIds, r.redactedSegmentIds);
   if (!segments.length) { skipped++; console.log(`SKIP ${r.id} ${r.status}: no visible transcript`); continue; }
   try {
-    const next = await generateCallChapters(segments, buildSpeakerNames(r.speakers, segments), { durationMs: r.durationSec > 0 ? r.durationSec * 1000 : null });
+    const next = await generateCallChapters(segments, buildSpeakerNames(r.speakers, segments), { durationMs: r.durationSec > 0 ? r.durationSec * 1000 : null, language: r.transcriptLanguage });
     plan.push({ r, next });
     console.log(`${r.id} ${r.status}: old ${describeChapters(r.chapters)} -> new ${describeChapters(next)}`);
+    if (args["show-titles"]) {
+      const list = (label, cs) => (Array.isArray(cs) ? cs : []).forEach((c) => console.log(`    ${label} ${c?.startMs} ${c?.title}`));
+      list("old", r.chapters);
+      list("new", next);
+    }
   } catch (err) {
     failed++;
     console.log(`FAIL ${r.id}: ${(err instanceof Error ? err.message : String(err)).slice(0, 150)}`);

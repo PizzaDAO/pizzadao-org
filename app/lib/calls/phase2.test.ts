@@ -24,7 +24,7 @@ import { getSession } from '@/app/lib/session'
 import { isDreadPizzaRoberts } from '@/app/lib/mission-review-access'
 import { requestRecapRefresh } from './recap-refresh'
 import { parseIngestPayload } from './ingest-schema'
-import { buildSpeakerNames, buildTranscriptText, DEFAULT_SUMMARY_FALLBACK_MODEL, DEFAULT_SUMMARY_MODEL, summaryFallbackModel, generateCallSummary, isFallbackWorthy, summaryModel, SUMMARY_SYSTEM_PROMPT, spellingsHint } from './summarize'
+import { buildSpeakerNames, buildTranscriptText, DEFAULT_SUMMARY_FALLBACK_MODEL, DEFAULT_SUMMARY_MODEL, summaryFallbackModel, generateCallSummary, generateCallChapters, CHAPTERS_SYSTEM_PROMPT, isFallbackWorthy, summaryModel, SUMMARY_SYSTEM_PROMPT, spellingsHint } from './summarize'
 import { normalizeKeyterms } from './keyterms'
 import { TRANSCRIPTION_KEYTERMS_DEFAULT } from '@/app/lib/settings/registry'
 import { carryDone, sanitizeSummaryError, generateAndStoreSummary, generateAndStoreSummaryResult, getPublishedRecording, listPublishedRecordings, publishRecording, setSpeakerRedacted, unpublishRecording, updateRecordingText } from './recordings'
@@ -223,6 +223,16 @@ describe('summary generation', () => {
     m(generateText).mockResolvedValue({ output: { ...good, chapters: [{ start: '14:38', title: 'A' }, { start: '1:30:00', title: 'past the end' }, { start: '0:05', title: 'first' }] } })
     const out = await generateCallSummary(segments, {}, undefined, { durationMs: 3_600_000 })
     expect(out.chapters).toEqual([{ startMs: 5_000, title: 'first' }, { startMs: 878_000, title: 'A' }])
+  })
+
+  it('chapters-only call carries the spellings hint and returns converted chapters', async () => {
+    m(generateText).mockResolvedValue({ output: { chapters: [{ start: '14:38', title: 'A' }] } })
+    const out = await generateCallChapters(segments, { [ANN]: 'Ann', [BOB]: 'Bob' }, { durationMs: 3_600_000, language: 'english' })
+    expect(out).toEqual([{ startMs: 878_000, title: 'A' }])
+    const arg = m(generateText).mock.calls[0][0]
+    expect(arg.system).toBe(`${CHAPTERS_SYSTEM_PROMPT}\n\n${spellingsHint(normalizeKeyterms(TRANSCRIPTION_KEYTERMS_DEFAULT.split('\n')))}`)
+    expect(arg.model).toBe('anthropic/claude-sonnet-5.5')
+    expect(arg.prompt).toMatch(/^Call language: english\n\nTranscript:/)
   })
 
   it('tells the model the call language when it is known', async () => {
