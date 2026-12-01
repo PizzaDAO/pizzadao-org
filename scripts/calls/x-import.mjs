@@ -8,12 +8,19 @@
  *   discover --archive <dir> [--csv <file>]   find broadcast links in the X data archive (tweets*.js) and a manual CSV -> manifest.csv
  *   probe                                     yt-dlp --dump-json per included row: replay still there? duration, start time
  *   fetch                                     yt-dlp (HLS replay) + ffmpeg: AUDIO ONLY -> work/<key>.wav (16 kHz mono), out/<key>/mix.m4a
- *   transcribe                                whisper.cpp (-mc 0 -sns --vad) -> work/<key>.whisper.json
+ *   transcribe [--no-vad | --vad-threshold n] whisper.cpp (-mc 0 -sns, --vad -vt 0.5 unless --no-vad) -> work/<key>.whisper.json
  *   diarize                                   pyannote via scripts/calls/x-import/diarize.py -> work/<key>.rttm
  *   merge                                     whisper + diarization by overlap -> out/<key>/import.json (xs:N speakers); prints counts only
  *   upload                                    mix.m4a + raw whisper/RTTM to R2 with the write-capable token (skips unchanged sha256)
  *   import                                    validate and store the call as IN_REVIEW (never overwrites published / rejected / edited calls)
+ *   import --transcript-only [--prev-workdir <dir>]   replace ONLY transcript, importMeta, transcribedAt and speaker rows of an
+ *                                             imported call (keeps title / summary / actions / chapters / edits / status / review);
+ *                                             speaker names follow their diarizer label. --prev-workdir: a copy of the workdir from
+ *                                             before the re-run, used to rebuild the stored transcript's labels (checked by hash)
+ *                                             for rows imported before importMeta.speakerLabels existed. Never touches published calls.
  *   summarize [--limit N]                     AI title / summary / chapters / action items, one call at a time
+ *   summarize --draft-out <file> --only <key,...>   draft title / summary / actions / chapters from the STORED transcript into a
+ *                                             local JSON file (mode 600) for review; never writes the database (runs without --apply)
  *   delete --only <key,...>                   remove imported rows from the database (e.g. a test import); never published or Discord calls
  *   status                                    one line per call
  *   run --from <step> --to <step> [--only k1,k2]   chain the steps above
@@ -44,7 +51,7 @@ import { parseArgs, die } from "../unbelievaboat/args.mjs";
 ensureTsRuntime(import.meta.url);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const args = parseArgs(process.argv.slice(2), { booleans: ["apply", "help", "force", "keep-raw"] });
+const args = parseArgs(process.argv.slice(2), { booleans: ["apply", "help", "force", "keep-raw", "no-vad", "transcript-only"] });
 if (args.help || !args._[0]) {
   console.log(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]);
   process.exit(args.help ? 0 : 1);
@@ -278,20 +285,26 @@ async function transcribeStep() {
   const model = String(args.model && args.model !== true ? args.model : path.join(dirs.models, "ggml-large-v3-turbo.bin"));
   const vadModel = String(args["vad-model"] && args["vad-model"] !== true ? args["vad-model"] : path.join(dirs.models, "ggml-silero-v5.1.2.bin"));
   const bin = String(args["whisper-bin"] && args["whisper-bin"] !== true ? args["whisper-bin"] : "whisper-cli");
+  // Silero VAD at 0.5 skipped real speech on several X broadcasts (quiet remote speakers); --no-vad transcribes everything
+  // and the merge drops silence hallucinations (dubious / repeated lines). Token times under VAD are fixed in the merge.
+  const useVad = !args["no-vad"];
+  const vadThreshold = args["vad-threshold"] === undefined ? 0.5 : numArg("vad-threshold", 0.5);
+  if (useVad && (vadThreshold <= 0 || vadThreshold >= 1)) die("--vad-threshold must be between 0 and 1");
+  const flags = useVad ? `-mc 0 -sns --vad -vt ${vadThreshold}` : "-mc 0 -sns (no VAD)";
   const rows = selectRows();
   for (const row of rows) {
     const st = loadState(row.key);
     const p = paths(row.key);
     if (!st.fetch || st.skip) { console.log(`${row.key}: not fetched${st.skip ? ` (${st.skip})` : ""}, skipped`); continue; }
     if (st.transcribe && existsSync(p.whisper) && !force) { console.log(`${row.key}: already transcribed`); continue; }
-    if (!apply) { console.log(`${row.key}: would run ${bin} (-mc 0 -sns --vad)`); continue; }
+    if (!apply) { console.log(`${row.key}: would run ${bin} (${flags})`); continue; }
     if (!existsSync(model)) die(`whisper model not found: ${model} (see docs/x-call-import.md)`);
-    if (!existsSync(vadModel)) die(`VAD model not found: ${vadModel}`);
+    if (useVad && !existsSync(vadModel)) die(`VAD model not found: ${vadModel}`);
     try {
-      const argv = ["-m", model, "-f", p.wav, "-l", String(args.lang ?? "en"), "-mc", "0", "-sns", "--vad", "-vm", vadModel, "-vt", "0.5", "-ojf", "-of", path.join(dirs.work, `${row.key}.whisper`)];
+      const argv = ["-m", model, "-f", p.wav, "-l", String(args.lang ?? "en"), "-mc", "0", "-sns", ...(useVad ? ["--vad", "-vm", vadModel, "-vt", String(vadThreshold)] : []), "-ojf", "-of", path.join(dirs.work, `${row.key}.whisper`)];
       if (run(bin, argv, { quiet: true }).status !== 0) throw new Error(`${bin} failed`);
       if (!existsSync(p.whisper)) throw new Error("no whisper output found");
-      st.transcribe = { at: new Date().toISOString(), model: path.basename(model), vadModel: path.basename(vadModel), flags: "-mc 0 -sns --vad -vt 0.5", sha256: await sha256File(p.whisper) };
+      st.transcribe = { at: new Date().toISOString(), model: path.basename(model), vadModel: useVad ? path.basename(vadModel) : null, flags, sha256: await sha256File(p.whisper) };
       delete st.error;
       console.log(`${row.key}: transcribed`);
     } catch (e) {
@@ -340,8 +353,9 @@ async function mergeStep() {
       const turns = lib.merge.parseRttm(readFileSync(p.rttm, "utf8"));
       const result = lib.merge.mergeTranscript({ segments, turns, durationMs: st.fetch.durationSec * 1000 });
       mkdirSync(p.outDir, { recursive: true });
-      writeFileSync(p.merged, JSON.stringify({ durationSec: st.fetch.durationSec, segments: result.segments, speakers: result.speakers.map((s) => ({ id: s.id, talkTimeSec: s.talkTimeSec })), stats: result.stats }));
-      st.merge = { at: new Date().toISOString(), stats: result.stats, speakers: result.speakers.length };
+      // label: the diarizer's own speaker label (e.g. SPEAKER_02), kept so a later transcript-only import can move names across.
+      writeFileSync(p.merged, JSON.stringify({ durationSec: st.fetch.durationSec, segments: result.segments, speakers: result.speakers.map((s) => ({ id: s.id, talkTimeSec: s.talkTimeSec, label: s.label })), stats: result.stats }));
+      st.merge = { at: new Date().toISOString(), stats: result.stats, speakers: result.speakers.length, retimed: lib.merge.hasVadTokenDrift(lib.merge.parseWhisperJson(JSON.parse(readFileSync(p.whisper, "utf8")), { retime: false })) };
       delete st.error;
       const s = result.stats;
       console.log(`${row.key}: ${result.segments.length} lines, ${result.speakers.length} speaker(s), ${s.words} words, ${s.unattributed} unattributed, dropped ${s.droppedDubious} dubious / ${s.droppedRepeats} repeats`);
@@ -390,11 +404,55 @@ async function uploadStep() {
   }
 }
 
+/** Labels behind a merge's xs:N ids, or null for an import.json written before labels were kept. */
+function labelsOf(merged) {
+  if (!merged.speakers.every((sp) => "label" in sp)) return null;
+  return Object.fromEntries(merged.speakers.map((sp) => [sp.id, sp.label ?? null]));
+}
+
 async function importStep() {
   // Dry run validates without touching the database (the client is created but never used).
   if (apply) needDb();
+  const transcriptOnly = !!args["transcript-only"];
+  const prevWorkdir = args["prev-workdir"] && args["prev-workdir"] !== true ? path.resolve(String(args["prev-workdir"])) : null;
+  if (prevWorkdir && !transcriptOnly) die("--prev-workdir only goes with --transcript-only");
+  if (prevWorkdir && path.resolve(prevWorkdir) === workdir) die("--prev-workdir must be a copy made BEFORE the re-run, not the workdir itself");
   const imp = await importApp("app/lib/calls/import.ts");
   const { prisma } = await importApp("app/lib/db.ts");
+  const toPayload = (row, st, merged, labels) => imp.parseImportPayload({
+    sessionId: row.key,
+    sourceUrl: row.url,
+    eventName: row.event_name || row.title || null,
+    crewId: row.crew_id || "community_call",
+    startedAt: row.started_at_utc || st.probe?.startedAt,
+    durationSec: merged.durationSec,
+    language: "english",
+    mix: st.upload ? { key: st.upload.mixKey, bytes: st.upload.mixBytes } : null,
+    segments: merged.segments,
+    speakers: merged.speakers.map((sp) => ({ id: sp.id, talkTimeSec: sp.talkTimeSec })),
+    importedBy: process.env.IMPORT_OPERATOR_DISCORD_ID || null,
+    importMeta: {
+      engine: "whisper.cpp+pyannote",
+      whisper: { model: st.transcribe?.model, vad: st.transcribe?.vadModel, flags: st.transcribe?.flags },
+      diarization: st.diarize?.engine,
+      sha256: { ...st.fetch?.sha256, whisper: st.transcribe?.sha256, rttm: st.diarize?.sha256 },
+      stats: st.merge.stats,
+      ...(st.merge.retimed !== undefined ? { retimedVadTokens: st.merge.retimed } : {}),
+      ...(labels ? { speakerLabels: labels } : {}),
+      tool: "x-import",
+    },
+  });
+  /** The stored transcript's labels, rebuilt from the pre-re-run workdir exactly as that import was made (old token times). */
+  const rebuildPrev = (row) => {
+    const pst = JSON.parse(readFileSync(path.join(prevWorkdir, "state", `${row.key}.json`), "utf8"));
+    const whisper = path.join(prevWorkdir, "work", `${row.key}.whisper.json`);
+    const rttm = path.join(prevWorkdir, "work", `${row.key}.rttm`);
+    if (!pst.fetch || !existsSync(whisper) || !existsSync(rttm)) throw new Error("the pre-re-run workdir lacks this call's whisper / rttm / state");
+    const old = lib.merge.mergeTranscript({ segments: lib.merge.parseWhisperJson(JSON.parse(readFileSync(whisper, "utf8")), { retime: false }), turns: lib.merge.parseRttm(readFileSync(rttm, "utf8")), durationMs: pst.fetch.durationSec * 1000 });
+    const oldMerged = { durationSec: pst.fetch.durationSec, segments: old.segments, speakers: old.speakers };
+    const payload = toPayload(row, { ...pst, merge: pst.merge ?? { stats: old.stats } }, oldMerged, null);
+    return { labels: labelsOf(oldMerged), transcriptSha256: imp.transcriptSha256(payload.segments) };
+  };
   try {
     for (const row of selectRows()) {
       const st = loadState(row.key);
@@ -403,31 +461,21 @@ async function importStep() {
       if (apply && !st.upload) { console.log(`${row.key}: not uploaded yet, skipped (the call would have no audio)`); continue; }
       try {
         const merged = JSON.parse(readFileSync(p.merged, "utf8"));
-        const payload = imp.parseImportPayload({
-          sessionId: row.key,
-          sourceUrl: row.url,
-          eventName: row.event_name || row.title || null,
-          crewId: row.crew_id || "community_call",
-          startedAt: row.started_at_utc || st.probe?.startedAt,
-          durationSec: merged.durationSec,
-          language: "english",
-          mix: st.upload ? { key: st.upload.mixKey, bytes: st.upload.mixBytes } : null,
-          segments: merged.segments,
-          speakers: merged.speakers,
-          importedBy: process.env.IMPORT_OPERATOR_DISCORD_ID || null,
-          importMeta: {
-            engine: "whisper.cpp+pyannote",
-            whisper: { model: st.transcribe?.model, vad: st.transcribe?.vadModel, flags: st.transcribe?.flags },
-            diarization: st.diarize?.engine,
-            sha256: { ...st.fetch?.sha256, whisper: st.transcribe?.sha256, rttm: st.diarize?.sha256 },
-            stats: st.merge.stats,
-            tool: "x-import",
-          },
-        });
-        if (!apply) { console.log(`${row.key}: valid, ${payload.segments.length} lines, ${payload.speakers.length} speaker(s); would import`); continue; }
-        const out = await imp.importExternalRecording(payload, { force });
-        if (out.action !== "refused") { st.import = { at: new Date().toISOString(), id: out.id, action: out.action }; delete st.error; }
-        console.log(`${row.key}: ${out.action}${out.reason ? ` (${out.reason})` : ""}`);
+        const labels = labelsOf(merged);
+        const payload = toPayload(row, st, merged, labels);
+        if (transcriptOnly) {
+          if (!labels) throw new Error("import.json has no speaker labels: re-run merge --apply --force first");
+          const prev = prevWorkdir ? rebuildPrev(row) : null;
+          if (!apply) { console.log(`${row.key}: valid, ${payload.segments.length} lines, ${payload.speakers.length} speaker(s); would replace the transcript only${prev ? ` (old labels rebuilt; stored transcript hash should start ${prev.transcriptSha256.slice(0, 12)})` : ""}`); continue; }
+          const out = await imp.replaceImportedTranscript(payload, { newLabels: labels, prev, allowDroppedNames: force });
+          if (out.action === "replaced") { st.import = { ...(st.import ?? {}), at: new Date().toISOString(), id: out.id, action: "transcript-replaced" }; delete st.error; }
+          console.log(`${row.key}: ${out.action}${out.action === "replaced" ? `, ${out.carriedNames} speaker name(s) carried` : ""}${out.reason ? ` (${out.reason})` : ""}`);
+        } else {
+          if (!apply) { console.log(`${row.key}: valid, ${payload.segments.length} lines, ${payload.speakers.length} speaker(s); would import`); continue; }
+          const out = await imp.importExternalRecording(payload, { force });
+          if (out.action !== "refused") { st.import = { at: new Date().toISOString(), id: out.id, action: out.action }; delete st.error; }
+          console.log(`${row.key}: ${out.action}${out.reason ? ` (${out.reason})` : ""}`);
+        }
       } catch (e) {
         st.error = { step: "import", message: cleanErr(e) };
         console.error(`${row.key}: import failed: ${st.error.message}`);
@@ -442,6 +490,7 @@ async function importStep() {
 async function summarizeStep() {
   needDb();
   if (!process.env.AI_GATEWAY_API_KEY?.trim() && !process.env.OPENAI_API_KEY?.trim()) die("summarize needs AI_GATEWAY_API_KEY (or OPENAI_API_KEY) in the environment");
+  if (args["draft-out"] !== undefined) return draftSummaries();
   const imp = await importApp("app/lib/calls/import.ts");
   const rec = await importApp("app/lib/calls/recordings.ts");
   const { prisma } = await importApp("app/lib/db.ts");
@@ -457,6 +506,43 @@ async function summarizeStep() {
   } finally {
     await prisma.$disconnect?.();
   }
+}
+
+/**
+ * summarize --draft-out <file>: draft a new title / summary / action items / chapters for each --only call from its
+ * STORED transcript (speaker names and redactions applied, as the app does) and write them to a local file for
+ * review. Reads the database, never writes it, so it runs without --apply. Applying an approved draft is a separate step.
+ */
+async function draftSummaries() {
+  const out = args["draft-out"] === true ? null : path.resolve(String(args["draft-out"]));
+  if (!out) die("--draft-out needs a file path");
+  if (!only || only.size === 0) die("--draft-out needs --only <key,...>");
+  const sum = await importApp("app/lib/calls/summarize.ts");
+  const rec = await importApp("app/lib/calls/recordings.ts");
+  const { prisma } = await importApp("app/lib/db.ts");
+  const drafts = [];
+  try {
+    for (const key of only) {
+      const r = await prisma.callRecording.findUnique({
+        where: { sessionId: key },
+        select: { id: true, sessionId: true, status: true, source: true, transcript: true, transcriptLanguage: true, redactedSpeakerIds: true, redactedSegmentIds: true, summaryEditedAt: true, speakers: { select: { discordId: true, displayName: true } } },
+      });
+      if (!r || r.source === "DISCORD") { console.log(`${key}: not an imported call in the database, skipped`); continue; }
+      const segments = rec.visibleSegments(r.transcript, r.redactedSpeakerIds, r.redactedSegmentIds);
+      if (segments.length === 0) { console.log(`${key}: no transcript text, skipped`); continue; }
+      try {
+        const draft = await sum.generateCallSummary(segments, sum.buildSpeakerNames(r.speakers, segments), undefined, { budgetMs: 600_000, language: r.transcriptLanguage });
+        drafts.push({ id: r.id, sessionId: r.sessionId, status: r.status, storedSummaryEditedAt: r.summaryEditedAt, draftedAt: new Date().toISOString(), draft });
+        console.log(`${key}: drafted (${draft.actionItems?.length ?? 0} action items, ${draft.chapters?.length ?? 0} chapters)`);
+      } catch (e) {
+        console.error(`${key}: draft failed: ${cleanErr(e)}`);
+      }
+    }
+  } finally {
+    await prisma.$disconnect?.();
+  }
+  writeFileSync(out, JSON.stringify(drafts, null, 2), { mode: 0o600 });
+  console.log(`Wrote ${drafts.length} draft(s) to ${out}. Nothing was written to the database.`);
 }
 
 /** Remove imported calls from the database (a test import, or one to redo). Dry run by default; never a Discord call or a published one. */

@@ -5,7 +5,7 @@ vi.mock('@/app/lib/db')
 vi.mock('@/app/lib/crew-mappings', () => ({ getCrewMappings: vi.fn(async () => ({ cached: true, crews: [{ id: 'community_call', label: 'Community Call' }] })) }))
 
 import { prisma } from '@/app/lib/db'
-import { importExternalRecording, parseImportPayload, transcriptSha256 } from './import'
+import { importExternalRecording, parseImportPayload, replaceImportedTranscript, transcriptSha256 } from './import'
 
 const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>> & { $transaction: ReturnType<typeof vi.fn> }
 const SID = 'x-broadcast-AbCdEfGh12345'
@@ -142,5 +142,97 @@ describe('importExternalRecording', () => {
   it('refuses a Discord-recorded row with the same session id', async () => {
     db.callRecording.findUnique.mockResolvedValue(row({ source: 'DISCORD' }))
     expect((await importExternalRecording(payload(), { force: true })).action).toBe('refused')
+  })
+})
+
+describe('replaceImportedTranscript (import --transcript-only)', () => {
+  const payload = () => parseImportPayload(body())
+  // New merge: xs:1 is SPEAKER_07, xs:2 is SPEAKER_03. The stored transcript had them the other way round.
+  const newLabels = { 'xs:1': 'SPEAKER_07', 'xs:2': 'SPEAKER_03' }
+  const oldLabels = { 'xs:1': 'SPEAKER_03', 'xs:2': 'SPEAKER_07' }
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: 'r1', source: 'X_BROADCAST', status: 'IN_REVIEW', updatedAt: new Date('2026-12-01T00:00:00Z'), mixKey: `calls/${SID}/mix.m4a`, durationSec: 3600,
+    importMeta: { transcriptSha256: 'old', engine: 'whisper.cpp' }, redactedSpeakerIds: [], redactedSegmentIds: [],
+    speakers: [
+      { discordId: 'xs:1', displayName: 'Alice', linkedDiscordId: '111111111111111111' },
+      { discordId: 'xs:2', displayName: 'Bob', linkedDiscordId: null },
+    ],
+    ...over,
+  })
+  const ok = () => {
+    db.callRecording.updateMany.mockResolvedValue({ count: 1 })
+    db.callSpeaker.deleteMany.mockResolvedValue({ count: 2 })
+    db.callSpeaker.createMany.mockResolvedValue({ count: 2 })
+  }
+
+  it('writes only transcript, importMeta and transcribedAt, and moves names by diarizer label', async () => {
+    db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: 'old', speakerLabels: oldLabels } }))
+    ok()
+    const now = new Date('2026-12-02T00:00:00Z')
+    const out = await replaceImportedTranscript(payload(), { newLabels, now })
+    expect(out).toEqual({ id: 'r1', action: 'replaced', carriedNames: 2 })
+    const arg = db.callRecording.updateMany.mock.calls[0][0]
+    expect(arg.where).toMatchObject({ id: 'r1', updatedAt: new Date('2026-12-01T00:00:00Z'), status: { in: ['IN_REVIEW', 'PROCESSING', 'RECORDED'] } })
+    expect(Object.keys(arg.data).sort()).toEqual(['importMeta', 'transcribedAt', 'transcript'])
+    expect(arg.data.transcribedAt).toEqual(now)
+    expect(arg.data.importMeta).toMatchObject({ speakerLabels: newLabels, transcriptSha256: transcriptSha256(payload().segments), segments: 2, speakers: 2 })
+    const created = db.callSpeaker.createMany.mock.calls[0][0].data
+    expect(created.map((s: { discordId: string; displayName: string | null; linkedDiscordId: string | null }) => [s.discordId, s.displayName, s.linkedDiscordId])).toEqual([
+      ['xs:1', 'Bob', null],
+      ['xs:2', 'Alice', '111111111111111111'],
+    ])
+    expect(db.callRecording.create).not.toHaveBeenCalled()
+  })
+
+  it('uses rebuilt old labels only when their transcript hash matches the stored one', async () => {
+    db.callRecording.findUnique.mockResolvedValue(row())
+    ok()
+    const bad = await replaceImportedTranscript(payload(), { newLabels, prev: { labels: oldLabels, transcriptSha256: 'other' } })
+    expect(bad.action).toBe('refused')
+    expect(db.$transaction).not.toHaveBeenCalled()
+    const good = await replaceImportedTranscript(payload(), { newLabels, prev: { labels: oldLabels, transcriptSha256: 'old' } })
+    expect(good).toMatchObject({ action: 'replaced', carriedNames: 2 })
+  })
+
+  it('refuses named speakers with unknown labels, and names that would be dropped unless allowed', async () => {
+    db.callRecording.findUnique.mockResolvedValue(row())
+    ok()
+    expect((await replaceImportedTranscript(payload(), { newLabels })).action).toBe('refused')
+    db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: 'old', speakerLabels: { 'xs:1': 'SPEAKER_03', 'xs:2': 'SPEAKER_99' } } }))
+    expect((await replaceImportedTranscript(payload(), { newLabels })).action).toBe('refused')
+    expect(db.$transaction).not.toHaveBeenCalled()
+    expect(await replaceImportedTranscript(payload(), { newLabels, allowDroppedNames: true })).toMatchObject({ action: 'replaced', carriedNames: 1 })
+  })
+
+  it.each([
+    ['a published call', { status: 'PUBLISHED' }],
+    ['a rejected call', { status: 'REJECTED' }],
+    ['a Discord call', { source: 'DISCORD' }],
+    ['speaker redactions', { redactedSpeakerIds: ['xs:1'] }],
+    ['line redactions', { redactedSegmentIds: ['s:xs:1:1000'] }],
+    ['other audio', { mixKey: null }],
+    ['another length', { durationSec: 3000 }],
+  ])('refuses %s and writes nothing', async (_n, over) => {
+    db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: 'old', speakerLabels: oldLabels }, ...over }))
+    ok()
+    expect((await replaceImportedTranscript(payload(), { newLabels })).action).toBe('refused')
+    expect(db.$transaction).not.toHaveBeenCalled()
+    expect(db.callRecording.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('refuses a missing row or labels missing for a speaker; same transcript is unchanged', async () => {
+    db.callRecording.findUnique.mockResolvedValue(null)
+    expect((await replaceImportedTranscript(payload(), { newLabels })).action).toBe('refused')
+    expect((await replaceImportedTranscript(payload(), { newLabels: { 'xs:1': 'A' } })).action).toBe('refused')
+    db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: transcriptSha256(payload().segments) } }))
+    expect(await replaceImportedTranscript(payload(), { newLabels })).toEqual({ id: 'r1', action: 'unchanged' })
+    expect(db.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('writes no speakers when the guarded update matched nothing', async () => {
+    db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: 'old', speakerLabels: oldLabels } }))
+    db.callRecording.updateMany.mockResolvedValue({ count: 0 })
+    expect((await replaceImportedTranscript(payload(), { newLabels })).action).toBe('refused')
+    expect(db.callSpeaker.deleteMany).not.toHaveBeenCalled()
   })
 })

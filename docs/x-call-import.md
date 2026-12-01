@@ -60,7 +60,7 @@ $S discover --archive <unzipped-archive-dir> [--csv <manual.csv>] --apply    # w
 
 $S probe --apply                      # yt-dlp metadata: replay still there? duration, start time
 $S fetch --apply [--only <key>] [--cookies-from-browser <browser>]   # audio only: HLS replay -> 16 kHz mono wav + m4a mix
-$S transcribe --apply                 # whisper.cpp, resumable
+$S transcribe --apply [--no-vad | --vad-threshold <n>]   # whisper.cpp, resumable (VAD at 0.5 by default)
 $S diarize --apply [--max-speakers <n>]
 $S merge --apply                      # prints per-call counts (lines, speakers, words), never text
 $S upload --apply                     # R2, skips unchanged sha256
@@ -79,6 +79,27 @@ Notes:
 - Calls shorter than 10 minutes (`--min-minutes`) are skipped as `too-short` unless the manifest row says `include=short`.
 - The R2 objects are `calls/x-broadcast-<id>/mix.m4a` plus `import/transcript.raw.json` and `import/diarization.rttm`. The recorder only prunes the prefix of its own sessions, so the `x-` prefix never collides.
 - A broadcast whose replay has expired is marked `gone` by `probe` and skipped. Add it by hand later if you obtain the audio elsewhere (put the wav in `work/` and mark the steps by re-running them).
+
+## Redo the transcript of an imported call, keeping the review
+
+whisper.cpp 1.9.x with `--vad` leaves token times on the speech-only timeline; imports merged before this was fixed
+(2026-12) have transcripts squeezed into the first minutes, with wrong line times and speakers. VAD at 0.5 also
+skipped real speech on several X broadcasts. To redo one without losing reviewer work:
+
+```bash
+cp -a <workdir> <workdir>-pre-retime          # BEFORE anything else: the old whisper/rttm rebuild the stored speaker ids
+$S transcribe --no-vad --only <key> --apply --force    # optional: only when VAD lost speech
+$S merge --only <key> --apply --force
+$S upload --only <key> --apply                # replaces import/transcript.raw.json when whisper changed
+$S import --transcript-only --prev-workdir <workdir>-pre-retime --only <key>           # dry run: checks, prints the old hash
+$S import --transcript-only --prev-workdir <workdir>-pre-retime --only <key> --apply
+$S summarize --draft-out <file> --only <key>  # drafts for review; writes no database rows
+```
+
+`import --transcript-only` writes only the transcript, importMeta, transcribedAt and the speaker rows (names follow
+their diarizer label); it refuses published, rejected and redacted calls and keeps title, summary, action items,
+chapters, edits, status and review. Rows imported after this change carry `importMeta.speakerLabels`, so
+`--prev-workdir` is only needed for older ones.
 
 ## Review and publish
 
