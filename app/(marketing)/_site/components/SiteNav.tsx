@@ -39,7 +39,19 @@ const SiteNav = ({ solid = false }: Props) => {
       alive = false;
     };
   }, []);
-  const navItems = featuresNav ? [...NAV, { label: "What we've built", href: "/features" }] : NAV;
+  // Same for the treasury link (treasury.navLinkEnabled).
+  const [treasuryNav, setTreasuryNav] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/public/treasury-nav")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => alive && setTreasuryNav(b?.enabled === true))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const navItems = [...NAV, ...(featuresNav ? [{ label: "What we've built", href: "/features" }] : []), ...(treasuryNav ? [{ label: "Treasury", href: "/treasury" }] : [])];
   const { data: session } = useSession();
   // A signed-in member sees their dashboard instead of "Member login" and "Join".
   const dashboardHref = session?.authenticated ? (session.memberId ? `/dashboard/${session.memberId}` : "/start") : null;

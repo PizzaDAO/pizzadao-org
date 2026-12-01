@@ -40,9 +40,10 @@ import { PROOF_OF_PIZZA_SETTINGS } from './proof-of-pizza-settings'
 import { EVENTS_ATTENDED_SETTINGS } from './events-attended-settings'
 import { NAMETAG_SETTINGS } from './nametag-settings'
 import { HACKATHON_SETTINGS } from './hackathon-settings'
+import { TREASURY_SETTINGS } from './treasury-settings'
 import { ADMIN_ROLE_IDS, DREAD_PIZZA_ROBERTS_ROLE_ID, MISSION_REVIEWER_ROLE_IDS } from '@/app/ui/constants'
 
-export type SettingArea = 'missions' | 'calls' | 'disavow' | 'passport' | 'guide' | 'followups' | 'discord' | 'features' | 'payments' | 'proposals' | 'economy' | 'mafia' | 'telegram' | 'sheets' | 'map' | 'reminders' | 'crews' | 'members' | 'marketing' | 'newsletter' | 'buddy' | 'manuals' | 'trivia' | 'memes' | 'hackathons'
+export type SettingArea = 'missions' | 'calls' | 'disavow' | 'passport' | 'guide' | 'followups' | 'discord' | 'features' | 'payments' | 'proposals' | 'economy' | 'mafia' | 'telegram' | 'sheets' | 'map' | 'reminders' | 'crews' | 'members' | 'marketing' | 'newsletter' | 'buddy' | 'manuals' | 'trivia' | 'memes' | 'hackathons' | 'treasury'
 
 /** Admin-only English group names (kept out of messages/*.json: the disavow feature must not leak into them). */
 export const AREA_LABELS: Record<SettingArea, string> = {
@@ -71,6 +72,7 @@ export const AREA_LABELS: Record<SettingArea, string> = {
   trivia: 'Discord trivia',
   memes: 'Meme folder',
   hackathons: 'Hackathon tracker',
+  treasury: 'Treasury',
 }
 
 /** What a reader gets when the stored value cannot be used (DB down, row fails its schema). */
@@ -2974,6 +2976,7 @@ export const SETTINGS = {
   ...EVENTS_ATTENDED_SETTINGS,
   ...NAMETAG_SETTINGS,
   ...HACKATHON_SETTINGS,
+  ...TREASURY_SETTINGS,
   // The Work Payment responses sheet. Empty = form ingest does nothing. Never committed to the repo, and
   // never sent anywhere except this admin settings page (private: true) and the ingest job.
   'payments.formSheetId': {

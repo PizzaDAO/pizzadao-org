@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
  * helper after an admin edit so the change shows at once instead of at the next timer.
  * Safe outside a request (cron, scripts, tests): a failure is swallowed and the timer heals it.
  */
-export const PUBLIC_PAGES = { learn: '/learn', features: '/features', buddies: '/buddies' } as const
+export const PUBLIC_PAGES = { learn: '/learn', features: '/features', buddies: '/buddies', treasury: '/treasury' } as const
 
 export function revalidatePublicPage(page: keyof typeof PUBLIC_PAGES): void {
   try {
@@ -20,6 +20,7 @@ export function pageForSetting(key: string): keyof typeof PUBLIC_PAGES | null {
   if (key.startsWith('education.')) return 'learn'
   if (key.startsWith('features.')) return 'features'
   if (key.startsWith('buddy.')) return 'buddies'
+  if (key.startsWith('treasury.')) return 'treasury'
   return null
 }
 

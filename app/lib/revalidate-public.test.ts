@@ -14,6 +14,7 @@ describe('revalidate-public', () => {
     expect(pageForSetting('education.publicIntroText')).toBe('learn')
     expect(pageForSetting('features.publicEnabled')).toBe('features')
     expect(pageForSetting('buddy.publicRecognitionEnabled')).toBe('buddies')
+    expect(pageForSetting('treasury.wallets')).toBe('treasury')
     expect(pageForSetting('economy.roleIncome')).toBeNull()
   })
 

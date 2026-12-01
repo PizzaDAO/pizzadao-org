@@ -1,0 +1,122 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getTreasurySnapshot, configHash, type SnapshotDeps } from './snapshot'
+import { builtInTokens } from './tokens'
+import { fakeClientFactory, memoryCache } from './testing'
+import { parseWallets } from './config'
+
+const MAIN = '0xBA5E28a2D1C8cF67Ac9E0dfc850DC8b7b21A4DE2' as const
+const OPS = '0x8A14d56bbb30f0aaCBFae81F66CC651E92e90420' as const
+const OWNER = '0x7d2e0000000000000000000000000000000000aa'
+const USDC_BASE = builtInTokens('base').find((t) => t.symbol === 'USDC')!.address
+const ETH = BigInt('1000000000000000000')
+
+const wallets = parseWallets(`Main | ${MAIN} | ethereum,polygon | note\nOps | ${OPS} | base`).items
+const config = { wallets, extraTokens: [], minUsd: 1, cacheMinutes: 30 }
+
+const prices = vi.fn(async (ids: ReadonlyArray<string>) => {
+  const all: Record<string, number> = { 'coingecko:ethereum': 2000, 'coingecko:polygon-ecosystem-token': 0.1, [`base:${USDC_BASE}`]: 1 }
+  return Object.fromEntries(ids.filter((i) => i in all).map((i) => [i, all[i]]))
+})
+
+const clients = fakeClientFactory({
+  ethereum: { wallets: { [MAIN]: { native: ETH, safe: { threshold: 4, owners: [OWNER, OWNER, OWNER, OWNER, OWNER, OWNER, OWNER] } } } },
+  polygon: { wallets: { [MAIN]: { native: BigInt('50000000000000000000') } } },
+  base: { wallets: { [OPS]: { native: BigInt(0), tokens: { [USDC_BASE]: BigInt(311_870_000) } } } },
+})
+
+const deps = (over: Partial<SnapshotDeps> = {}): SnapshotDeps => ({ config, clientFactory: clients, fetchPrices: prices, cache: memoryCache(), now: () => Date.UTC(2026, 10, 30, 12, 0), ...over })
+
+afterEach(() => vi.clearAllMocks())
+
+describe('getTreasurySnapshot', () => {
+  it('totals by wallet, chain and asset, shows Safe N of M, and caches the snapshot', async () => {
+    const cache = memoryCache()
+    const s = (await getTreasurySnapshot(deps({ cache })))!
+    expect(s.totalUsd).toBe(2000 + 5 + 311.87)
+    expect(s.asOf).toBe('2026-11-30T12:00:00.000Z')
+    expect(s.priceSource).toBe('DefiLlama')
+    expect(s.partial).toBe(false)
+    const main = s.wallets[0]
+    expect(main.usd).toBe(2005)
+    expect(main.chains.map((c) => [c.chain, c.safe?.threshold, c.safe?.owners])).toEqual([
+      ['ethereum', 4, 7],
+      ['polygon', undefined, undefined],
+    ])
+    expect(main.chains[0].safe?.appUrl).toBe(`https://app.safe.global/home?safe=eth:${MAIN}`)
+    expect(s.assets.map((a) => a.symbol)).toEqual(['ETH', 'USDC', 'POL'])
+    // Second call is served from the cache: no new reads.
+    await getTreasurySnapshot(deps({ cache }))
+    expect(prices).toHaveBeenCalledTimes(1)
+    const keys = [...cache.store.keys()]
+    expect(keys).toContain(`treasury:snapshot:v1:${configHash(config)}`)
+    expect(cache.store.get('treasury:lastgood:v1')?.ttl).toBe(0)
+    expect(cache.store.get(`treasury:snapshot:v1:${configHash(config)}`)?.ttl).toBe(1800)
+  })
+
+  it('hides dust, and keeps an unpriced token listed but out of the total', async () => {
+    const dust = await getTreasurySnapshot(deps({ config: { ...config, minUsd: 10 }, cache: memoryCache() }))
+    expect(dust!.wallets[0].chains.find((c) => c.chain === 'polygon')!.holdings).toEqual([]) // $5 < $10
+    const noPoly = await getTreasurySnapshot(
+      deps({ cache: memoryCache(), fetchPrices: async (ids) => Object.fromEntries(ids.filter((i) => i !== 'coingecko:polygon-ecosystem-token').map((i) => [i, i.startsWith('coingecko:eth') ? 2000 : 1])) }),
+    )
+    const pol = noPoly!.wallets[0].chains.find((c) => c.chain === 'polygon')!.holdings[0]
+    expect(pol).toMatchObject({ symbol: 'POL', usd: null, priceUsd: null })
+    expect(noPoly!.unpricedCount).toBe(1)
+    expect(noPoly!.totalUsd).toBe(2311.87)
+  })
+
+  it('a failing chain falls back to last-good figures, marked stale', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache }))
+    cache.store.delete(`treasury:snapshot:v1:${configHash(config)}`)
+    const down = fakeClientFactory({
+      ethereum: { wallets: {}, throws: true },
+      polygon: { wallets: { [MAIN]: { native: BigInt('50000000000000000000') } } },
+      base: { wallets: { [OPS]: { tokens: { [USDC_BASE]: BigInt(311_870_000) } } } },
+    })
+    const s = (await getTreasurySnapshot(deps({ cache, clientFactory: down, now: () => Date.UTC(2026, 10, 30, 13, 0) })))!
+    const eth = s.wallets[0].chains.find((c) => c.chain === 'ethereum')!
+    expect(eth.stale).toBe(true)
+    expect(eth.asOf).toBe('2026-11-30T12:00:00.000Z')
+    expect(eth.usd).toBe(2000)
+    expect(s.partial).toBe(true)
+  })
+
+  it('uses earlier prices when the price call fails, and flags it', async () => {
+    const cache = memoryCache()
+    await getTreasurySnapshot(deps({ cache }))
+    cache.store.delete(`treasury:snapshot:v1:${configHash(config)}`)
+    const s = (await getTreasurySnapshot(deps({ cache, fetchPrices: async () => { throw new Error('llama down') } })))!
+    expect(s.pricesStale).toBe(true)
+    expect(s.totalUsd).toBe(2316.87)
+  })
+
+  it('is null (never $0) when everything failed and nothing was ever good', async () => {
+    const cache = memoryCache()
+    const dead = fakeClientFactory({ ethereum: { wallets: {}, throws: true }, polygon: { wallets: {}, throws: true }, base: { wallets: {}, throws: true } })
+    expect(await getTreasurySnapshot(deps({ cache, clientFactory: dead }))).toBeNull()
+    expect(cache.store.size).toBe(0)
+  })
+
+  it('has no total (not $0) when holdings exist but nothing can be priced', async () => {
+    const s = await getTreasurySnapshot(deps({ cache: memoryCache(), fetchPrices: async () => ({}) }))
+    expect(s!.totalUsd).toBeNull()
+  })
+
+  it('is null for an empty wallet list', async () => {
+    expect(await getTreasurySnapshot(deps({ config: { ...config, wallets: [] } }))).toBeNull()
+  })
+
+  it('never exposes the API key, RPC URLs or Safe owner addresses', async () => {
+    vi.stubEnv('ALCHEMY_API_KEY', 'SECRET-ALCHEMY-KEY-123')
+    const s = await getTreasurySnapshot(deps({ cache: memoryCache() }))
+    const json = JSON.stringify(s)
+    vi.unstubAllEnvs()
+    expect(json).not.toContain('SECRET-ALCHEMY-KEY-123')
+    expect(json).not.toMatch(/alchemy|g\.alchemy|rpc|publicnode/i)
+    expect(json).not.toContain(OWNER)
+    expect(json).not.toContain('0x7d2e')
+    expect(json).not.toMatch(/owners":\[/)
+  })
+})

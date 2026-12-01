@@ -222,6 +222,9 @@ export const TOGGLES = {
   'features.exportEnabled': { env: 'FEATURES_EXPORT_ENABLED', legacy: ON_WORDS },
   'features.navLinkEnabled': { env: 'FEATURES_NAV_LINK_ENABLED', legacy: ON_WORDS },
   'features.showOps': { env: 'FEATURES_SHOW_OPS', legacy: ON_WORDS },
+  // Off unless turned on: the public treasury page and its JSON (plans/artichoke-82046.md), and its header link.
+  'treasury.publicEnabled': { env: 'TREASURY_PUBLIC_ENABLED', legacy: ON_WORDS },
+  'treasury.navLinkEnabled': { env: 'TREASURY_NAV_LINK_ENABLED', legacy: ON_WORDS },
   // Off unless turned on: redirect page requests on the old app host to the main site, and carry the login across.
   'site.hostRedirectEnabled': { env: 'SITE_HOST_REDIRECT_ENABLED', legacy: ON_WORDS },
   'site.sessionBridgeEnabled': { env: 'SITE_SESSION_BRIDGE_ENABLED', legacy: ON_WORDS },

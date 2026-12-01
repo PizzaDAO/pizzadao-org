@@ -45,12 +45,14 @@ describe("marketing static pages", () => {
 // Pages whose data comes from the database behind an admin switch: prerendered and refreshed on a timer,
 // and refreshed at once by revalidatePublicPage() in the admin save paths (app/lib/revalidate-public.ts).
 describe("marketing revalidated pages", () => {
-  const revalidated = ["learn", "features", "buddies"];
+  const revalidated = ["learn", "features", "buddies", "treasury"];
 
-  it.each(revalidated)("%s is force-static with revalidate = 300 and reads nothing per visitor", (name) => {
+  // treasury refreshes every 10 minutes (it reads the chains through a 30 minute cache); the rest every 5.
+  it.each(revalidated)("%s is force-static with a revalidate timer and reads nothing per visitor", (name) => {
     const src = readFileSync(path.join(ROOT, name, "page.tsx"), "utf8");
     expect(dynamicOf(src)).toBe("force-static");
-    expect(/^export const revalidate\s*=\s*300\b/m.test(src)).toBe(true);
+    const seconds = name === "treasury" ? 600 : 300;
+    expect(new RegExp(`^export const revalidate\\s*=\\s*${seconds}\\b`, "m").test(src)).toBe(true);
     expect(readsRequest(src)).toBe(false);
     expect(/\bgetSession\b|next\/headers/.test(stripComments(src))).toBe(false);
   });
