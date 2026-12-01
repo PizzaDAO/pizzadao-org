@@ -97,7 +97,7 @@ $S summarize --draft-out <file> --only <key>  # drafts for review; writes no dat
 ```
 
 `import --transcript-only` writes only the transcript, importMeta, transcribedAt and the speaker rows (names follow
-their diarizer label); it refuses published, rejected and redacted calls and keeps title, summary, action items,
+their diarizer label); it refuses published, rejected and redacted calls, other audio (sha256), and a changed diarization (rttm sha256, unless `--force`), and keeps title, summary, action items,
 chapters, edits, status and review. Rows imported after this change carry `importMeta.speakerLabels`, so
 `--prev-workdir` is only needed for older ones.
 

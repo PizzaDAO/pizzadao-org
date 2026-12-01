@@ -40,7 +40,7 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
-  createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -287,6 +287,7 @@ async function transcribeStep() {
   const bin = String(args["whisper-bin"] && args["whisper-bin"] !== true ? args["whisper-bin"] : "whisper-cli");
   // Silero VAD at 0.5 skipped real speech on several X broadcasts (quiet remote speakers); --no-vad transcribes everything
   // and the merge drops silence hallucinations (dubious / repeated lines). Token times under VAD are fixed in the merge.
+  if (args["no-vad"] && args["vad-threshold"] !== undefined) die("--no-vad and --vad-threshold do not go together");
   const useVad = !args["no-vad"];
   const vadThreshold = args["vad-threshold"] === undefined ? 0.5 : numArg("vad-threshold", 0.5);
   if (useVad && (vadThreshold <= 0 || vadThreshold >= 1)) die("--vad-threshold must be between 0 and 1");
@@ -467,7 +468,7 @@ async function importStep() {
           if (!labels) throw new Error("import.json has no speaker labels: re-run merge --apply --force first");
           const prev = prevWorkdir ? rebuildPrev(row) : null;
           if (!apply) { console.log(`${row.key}: valid, ${payload.segments.length} lines, ${payload.speakers.length} speaker(s); would replace the transcript only${prev ? ` (old labels rebuilt; stored transcript hash should start ${prev.transcriptSha256.slice(0, 12)})` : ""}`); continue; }
-          const out = await imp.replaceImportedTranscript(payload, { newLabels: labels, prev, allowDroppedNames: force });
+          const out = await imp.replaceImportedTranscript(payload, { newLabels: labels, prev, allowDroppedNames: force, allowDiarizationChange: force });
           if (out.action === "replaced") { st.import = { ...(st.import ?? {}), at: new Date().toISOString(), id: out.id, action: "transcript-replaced" }; delete st.error; }
           console.log(`${row.key}: ${out.action}${out.action === "replaced" ? `, ${out.carriedNames} speaker name(s) carried` : ""}${out.reason ? ` (${out.reason})` : ""}`);
         } else {
@@ -542,6 +543,7 @@ async function draftSummaries() {
     await prisma.$disconnect?.();
   }
   writeFileSync(out, JSON.stringify(drafts, null, 2), { mode: 0o600 });
+  chmodSync(out, 0o600); // mode only applies when the file is created; an existing file keeps its old mode otherwise
   console.log(`Wrote ${drafts.length} draft(s) to ${out}. Nothing was written to the database.`);
 }
 

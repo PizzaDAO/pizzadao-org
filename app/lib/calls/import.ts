@@ -315,6 +315,12 @@ export async function listImportedNeedingSummary(take = 10): Promise<Array<{ id:
   })
 }
 
+/** importMeta.sha256 keys that identify the audio (the fetched stream, the wav and the stored m4a mix). */
+const AUDIO_HASH_KEYS = ['m4a', 'wav', 'raw'] as const
+
+/** Thrown inside the transaction to roll it back when the guarded row update matched nothing. */
+class RowChangedError extends Error {}
+
 /** Diarizer label per synthetic speaker id (`xs:N` -> e.g. `SPEAKER_02`; `xs:0` -> null). Labels only, never text. */
 export type SpeakerLabelMap = Record<string, string | null>
 
@@ -331,6 +337,11 @@ export interface TranscriptOnlyOptions {
   prev?: { labels: SpeakerLabelMap; transcriptSha256: string } | null
   /** Replace even when a named speaker's label is gone from the new merge (that name is dropped). */
   allowDroppedNames?: boolean
+  /**
+   * Replace even when the diarization (RTTM sha256) differs from the stored one, or cannot be compared. A new
+   * diarization renumbers the labels, so names would land on the wrong speakers: only for a deliberate re-diarize.
+   */
+  allowDiarizationChange?: boolean
   now?: Date
 }
 
@@ -370,6 +381,20 @@ export async function replaceImportedTranscript(p: ImportPayload, opts: Transcri
   if (existing.durationSec !== p.durationSec) return refuse(`the length differs (${existing.durationSec}s stored, ${p.durationSec}s new)`)
 
   const oldMeta = isObj(existing.importMeta) ? existing.importMeta : {}
+  const oldSha = isObj(oldMeta.sha256) ? oldMeta.sha256 : {}
+  const newSha = isObj(p.importMeta.sha256) ? p.importMeta.sha256 : {}
+  const hash = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' && o[k] ? (o[k] as string) : null)
+  // Same audio: every audio hash both sides recorded must agree (no override: a different file is a new import).
+  const audioKeys = AUDIO_HASH_KEYS.filter((k) => hash(oldSha, k) && hash(newSha, k))
+  if (audioKeys.length === 0) return refuse('no audio sha256 to compare (stored or new importMeta.sha256 lacks m4a / wav / raw)')
+  const changedAudio = audioKeys.filter((k) => hash(oldSha, k) !== hash(newSha, k))
+  if (changedAudio.length) return refuse(`the audio differs (sha256 ${changedAudio.join(', ')}); transcript-only keeps the audio`)
+  // Same diarization: the label mapping below is only meaningful for the same RTTM.
+  const oldRttm = hash(oldSha, 'rttm')
+  const newRttm = hash(newSha, 'rttm')
+  if ((!oldRttm || !newRttm || oldRttm !== newRttm) && !opts.allowDiarizationChange) {
+    return refuse(!oldRttm || !newRttm ? 'the diarization cannot be compared (no rttm sha256); use --force to replace anyway' : 'the diarization changed (rttm sha256 differs); speaker names would not carry over (use --force to replace anyway)')
+  }
   if (oldMeta.transcriptSha256 === sha) return { id: existing.id, action: 'unchanged' }
 
   // Labels behind the stored ids: recorded at import (newer rows), else the caller's rebuild if its hash matches.
@@ -405,15 +430,22 @@ export async function replaceImportedTranscript(p: ImportPayload, opts: Transcri
   })
   const meta = { ...p.importMeta, speakerLabels: opts.newLabels, transcriptSha256: sha, segments: p.segments.length, speakers: p.speakers.length }
 
-  const done = await prisma.$transaction(async (tx) => {
-    const res = await tx.callRecording.updateMany({
-      where: { id: existing.id, updatedAt: existing.updatedAt, status: { in: ['IN_REVIEW', 'PROCESSING', 'RECORDED'] } },
-      data: { transcript: p.segments as unknown as Prisma.InputJsonValue, importMeta: meta as Prisma.InputJsonValue, transcribedAt: now },
+  // Lock order matches setSpeakerLabel (CallSpeaker, then CallRecording) so a concurrent label edit cannot deadlock
+  // with this. The guarded row update comes last; when it matches nothing (the row changed since it was read) the
+  // throw rolls the speaker rows back too, so nothing is written.
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.callSpeaker.deleteMany({ where: { recordingId: existing.id } })
+      await tx.callSpeaker.createMany({ data: speakerRows })
+      const res = await tx.callRecording.updateMany({
+        where: { id: existing.id, updatedAt: existing.updatedAt, status: { in: ['IN_REVIEW', 'PROCESSING', 'RECORDED'] } },
+        data: { transcript: p.segments as unknown as Prisma.InputJsonValue, importMeta: meta as Prisma.InputJsonValue, transcribedAt: now },
+      })
+      if (res.count !== 1) throw new RowChangedError()
     })
-    if (res.count !== 1) return false
-    await tx.callSpeaker.deleteMany({ where: { recordingId: existing.id } })
-    await tx.callSpeaker.createMany({ data: speakerRows })
-    return true
-  })
-  return done ? { id: existing.id, action: 'replaced', carriedNames } : refuse('the call changed while importing; run again')
+  } catch (err) {
+    if (err instanceof RowChangedError) return refuse('the call changed while importing; run again')
+    throw err
+  }
+  return { id: existing.id, action: 'replaced', carriedNames }
 }
