@@ -242,15 +242,26 @@ describe('replaceImportedTranscript (import --transcript-only)', () => {
     expect(inner).toHaveBeenCalledTimes(1) // the transaction callback threw, so a real transaction rolls back the speaker rows
   })
 
-  it('refuses a different diarization unless allowed', async () => {
+  it('refuses a different diarization unless allowed, and then carries no names (which needs allowDroppedNames)', async () => {
     for (const sha256 of [{ ...SHA, rttm: 'other' }, { m4a: 'aaa', wav: 'www', raw: 'rrr' }]) {
       db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: 'old', sha256, speakerLabels: oldLabels } }))
       ok()
       expect((await replaceImportedTranscript(payload(), { newLabels })).action).toBe('refused')
+      expect((await replaceImportedTranscript(payload(), { newLabels, allowDroppedNames: true })).action).toBe('refused')
+      // Allowed, but the two named speakers would lose their names: still refused without allowDroppedNames.
+      expect((await replaceImportedTranscript(payload(), { newLabels, allowDiarizationChange: true })).action).toBe('refused')
       expect(db.$transaction).not.toHaveBeenCalled()
-      expect((await replaceImportedTranscript(payload(), { newLabels, allowDiarizationChange: true })).action).toBe('replaced')
+      expect(await replaceImportedTranscript(payload(), { newLabels, allowDiarizationChange: true, allowDroppedNames: true })).toMatchObject({ action: 'replaced', carriedNames: 0 })
+      const created = db.callSpeaker.createMany.mock.calls.at(-1)![0].data
+      expect(created.every((sp: { displayName: string | null; linkedDiscordId: string | null }) => sp.displayName === null && sp.linkedDiscordId === null)).toBe(true)
       db.$transaction.mockClear()
     }
+  })
+
+  it('a changed diarization on a call with no named speakers needs only the rediarize allowance', async () => {
+    db.callRecording.findUnique.mockResolvedValue(row({ importMeta: { transcriptSha256: 'old', sha256: { ...SHA, rttm: 'other' } }, speakers: [{ discordId: 'xs:1', displayName: null, linkedDiscordId: null }] }))
+    ok()
+    expect(await replaceImportedTranscript(payload(), { newLabels, allowDiarizationChange: true })).toMatchObject({ action: 'replaced', carriedNames: 0 })
   })
 
   it('refuses different or uncomparable audio, even when forced', async () => {

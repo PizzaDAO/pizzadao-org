@@ -339,7 +339,8 @@ export interface TranscriptOnlyOptions {
   allowDroppedNames?: boolean
   /**
    * Replace even when the diarization (RTTM sha256) differs from the stored one, or cannot be compared. A new
-   * diarization renumbers the labels, so names would land on the wrong speakers: only for a deliberate re-diarize.
+   * diarization renumbers the labels, so NO name is carried: every speaker is written unnamed, which also needs
+   * allowDroppedNames when any speaker was named. Only for a deliberate re-diarize (CLI --allow-rediarize).
    */
   allowDiarizationChange?: boolean
   now?: Date
@@ -392,8 +393,10 @@ export async function replaceImportedTranscript(p: ImportPayload, opts: Transcri
   // Same diarization: the label mapping below is only meaningful for the same RTTM.
   const oldRttm = hash(oldSha, 'rttm')
   const newRttm = hash(newSha, 'rttm')
-  if ((!oldRttm || !newRttm || oldRttm !== newRttm) && !opts.allowDiarizationChange) {
-    return refuse(!oldRttm || !newRttm ? 'the diarization cannot be compared (no rttm sha256); use --force to replace anyway' : 'the diarization changed (rttm sha256 differs); speaker names would not carry over (use --force to replace anyway)')
+  // A different (or unprovable) diarization renumbers its labels, so no name can be carried: all are dropped.
+  const sameDiarization = !!oldRttm && !!newRttm && oldRttm === newRttm
+  if (!sameDiarization && !opts.allowDiarizationChange) {
+    return refuse(`${!oldRttm || !newRttm ? 'the diarization cannot be compared (no rttm sha256)' : 'the diarization changed (rttm sha256 differs)'}; speaker names cannot be carried over (--allow-rediarize --force replaces it with every speaker unnamed)`)
   }
   if (oldMeta.transcriptSha256 === sha) return { id: existing.id, action: 'unchanged' }
 
@@ -406,20 +409,24 @@ export async function replaceImportedTranscript(p: ImportPayload, opts: Transcri
   }
 
   const named = existing.speakers.filter((s) => s.displayName || s.linkedDiscordId)
-  if (named.length > 0 && !prevLabels) return refuse('speakers are named but their diarizer labels are unknown (pass the pre-fix workdir)')
+  if (named.length > 0 && !prevLabels && sameDiarization) return refuse('speakers are named but their diarizer labels are unknown (pass the pre-fix workdir)')
   // xs:0 (no speaker) maps to xs:0; every other id maps through its label.
   const keyOf = (id: string, labels: SpeakerLabelMap | null) => (id === 'xs:0' ? 'xs:0' : labels?.[id] ? `L:${labels[id]}` : null)
   const nameByKey = new Map<string, { displayName: string | null; linkedDiscordId: string | null }>()
-  for (const s of named) {
+  for (const s of sameDiarization ? named : []) {
     const k = keyOf(s.discordId, prevLabels)
     if (k) nameByKey.set(k, { displayName: s.displayName, linkedDiscordId: s.linkedDiscordId })
   }
   const newKeys = new Set(p.speakers.map((s) => keyOf(s.id, opts.newLabels)).filter((k): k is string => k !== null))
-  const dropped = named.filter((s) => {
-    const k = keyOf(s.discordId, prevLabels)
-    return !k || !newKeys.has(k)
-  })
-  if (dropped.length > 0 && !opts.allowDroppedNames) return refuse(`${dropped.length} named speaker(s) have no match in the new transcript (use --force to drop the names)`)
+  const dropped = sameDiarization
+    ? named.filter((s) => {
+        const k = keyOf(s.discordId, prevLabels)
+        return !k || !newKeys.has(k)
+      })
+    : named
+  if (dropped.length > 0 && !opts.allowDroppedNames) {
+    return refuse(`${dropped.length} named speaker(s) would lose their name (${sameDiarization ? 'no match in the new transcript' : 'the diarization changed'}); use --force to drop the names`)
+  }
 
   let carriedNames = 0
   const speakerRows = p.speakers.map((s) => {

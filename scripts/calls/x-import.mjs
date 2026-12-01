@@ -13,11 +13,13 @@
  *   merge                                     whisper + diarization by overlap -> out/<key>/import.json (xs:N speakers); prints counts only
  *   upload                                    mix.m4a + raw whisper/RTTM to R2 with the write-capable token (skips unchanged sha256)
  *   import                                    validate and store the call as IN_REVIEW (never overwrites published / rejected / edited calls)
- *   import --transcript-only [--prev-workdir <dir>]   replace ONLY transcript, importMeta, transcribedAt and speaker rows of an
+ *   import --transcript-only [--prev-workdir <dir>] [--allow-rediarize]   replace ONLY transcript, importMeta, transcribedAt and speaker rows of an
  *                                             imported call (keeps title / summary / actions / chapters / edits / status / review);
  *                                             speaker names follow their diarizer label. --prev-workdir: a copy of the workdir from
  *                                             before the re-run, used to rebuild the stored transcript's labels (checked by hash)
  *                                             for rows imported before importMeta.speakerLabels existed. Never touches published calls.
+ *                                             A changed diarization (rttm sha256) is refused unless --allow-rediarize; then no name
+ *                                             is carried, so named calls also need --force (drops the names).
  *   summarize [--limit N]                     AI title / summary / chapters / action items, one call at a time
  *   summarize --draft-out <file> --only <key,...>   draft title / summary / actions / chapters from the STORED transcript into a
  *                                             local JSON file (mode 600) for review; never writes the database (runs without --apply)
@@ -51,7 +53,7 @@ import { parseArgs, die } from "../unbelievaboat/args.mjs";
 ensureTsRuntime(import.meta.url);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const args = parseArgs(process.argv.slice(2), { booleans: ["apply", "help", "force", "keep-raw", "no-vad", "transcript-only"] });
+const args = parseArgs(process.argv.slice(2), { booleans: ["apply", "help", "force", "keep-raw", "no-vad", "transcript-only", "allow-rediarize"] });
 if (args.help || !args._[0]) {
   console.log(readFileSync(new URL(import.meta.url), "utf8").split("*/")[0]);
   process.exit(args.help ? 0 : 1);
@@ -468,7 +470,7 @@ async function importStep() {
           if (!labels) throw new Error("import.json has no speaker labels: re-run merge --apply --force first");
           const prev = prevWorkdir ? rebuildPrev(row) : null;
           if (!apply) { console.log(`${row.key}: valid, ${payload.segments.length} lines, ${payload.speakers.length} speaker(s); would replace the transcript only${prev ? ` (old labels rebuilt; stored transcript hash should start ${prev.transcriptSha256.slice(0, 12)})` : ""}`); continue; }
-          const out = await imp.replaceImportedTranscript(payload, { newLabels: labels, prev, allowDroppedNames: force, allowDiarizationChange: force });
+          const out = await imp.replaceImportedTranscript(payload, { newLabels: labels, prev, allowDroppedNames: force, allowDiarizationChange: !!args["allow-rediarize"] });
           if (out.action === "replaced") { st.import = { ...(st.import ?? {}), at: new Date().toISOString(), id: out.id, action: "transcript-replaced" }; delete st.error; }
           console.log(`${row.key}: ${out.action}${out.action === "replaced" ? `, ${out.carriedNames} speaker name(s) carried` : ""}${out.reason ? ` (${out.reason})` : ""}`);
         } else {
