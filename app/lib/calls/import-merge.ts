@@ -42,8 +42,21 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 /** whisper.cpp marks special tokens like [_BEG_], [_TT_42] and <|endoftext|>. */
 const isSpecialToken = (t: string) => /^\s*(\[_[A-Za-z]+_?\d*\]|<\|[^|]*\|>)\s*$/.test(t)
 
-/** Parse whisper.cpp `-ojf` (full JSON) output. Segments without usable offsets are skipped. */
-export function parseWhisperJson(json: unknown): WhisperSeg[] {
+/**
+ * whisper.cpp with `--vad` (1.9.x) moves segment offsets back onto the recording's timeline but leaves token
+ * offsets on the VAD-compressed (speech-only) timeline, so token times run ahead of their segment and the
+ * transcript looks like it ends early. A segment whose first token starts this much before the segment does is
+ * the sign; normal (no-VAD) output stays within a few hundred ms.
+ */
+export const VAD_DRIFT_MS = 1000
+
+/**
+ * Parse whisper.cpp `-ojf` (full JSON) output. Segments without usable offsets are skipped.
+ * `retime` (default on): when any segment's tokens drift onto the VAD timeline (VAD_DRIFT_MS), every segment's
+ * tokens are shifted so its first token starts with the segment, and clamped to the segment. Pass
+ * `{ retime: false }` only to reproduce an import made before this fix.
+ */
+export function parseWhisperJson(json: unknown, opts: { retime?: boolean } = {}): WhisperSeg[] {
   const list = isObj(json) && Array.isArray(json.transcription) ? json.transcription : []
   const out: WhisperSeg[] = []
   for (const raw of list) {
@@ -68,7 +81,26 @@ export function parseWhisperJson(json: unknown): WhisperSeg[] {
       ...(ps.length ? { avgLogprob: ps.reduce((a, p) => a + Math.log(p), 0) / ps.length } : {}),
     })
   }
-  return out
+  return opts.retime === false ? out : retimeVadTokens(out)
+}
+
+/** Token drift of one segment: how far its first token starts before the segment (0 when it does not). */
+const drift = (s: WhisperSeg) => (s.tokens.length ? Math.max(0, s.startMs - s.tokens[0].startMs) : 0)
+
+/** Whether the parsed output has VAD-timeline tokens (see VAD_DRIFT_MS). */
+export function hasVadTokenDrift(segments: WhisperSeg[]): boolean {
+  return segments.some((s) => drift(s) > VAD_DRIFT_MS)
+}
+
+/** Move VAD-timeline tokens onto their segment's (real) timeline; a no-op on output without drift. */
+export function retimeVadTokens(segments: WhisperSeg[]): WhisperSeg[] {
+  if (!hasVadTokenDrift(segments)) return segments
+  return segments.map((s) => {
+    const d = drift(s)
+    if (d === 0) return s
+    const clamp = (ms: number) => Math.min(Math.max(ms + d, s.startMs), s.endMs)
+    return { ...s, tokens: s.tokens.map((t) => ({ ...t, startMs: clamp(t.startMs), endMs: clamp(t.endMs) })) }
+  })
 }
 
 /** Parse an RTTM file (`SPEAKER <file> 1 <start s> <duration s> <NA> <NA> <speaker> ...`). */

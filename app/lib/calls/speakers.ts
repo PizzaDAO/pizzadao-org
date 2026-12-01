@@ -32,12 +32,16 @@ export async function setSpeakerLabel(
   const linked = label.linkedDiscordId ?? null
   const displayName = typed || (linked ? tidyLabel(label.memberName) : '') || null
   if (linked && !displayName) return 'invalid'
-  await prisma.$transaction([
-    prisma.callSpeaker.updateMany({ where: { recordingId: id, discordId: speakerId }, data: { displayName, linkedDiscordId: linked } }),
-    prisma.callRecording.update({
+  // CallSpeaker first, then CallRecording (replaceImportedTranscript takes the same order). When the speaker row is
+  // gone by now (e.g. a transcript-only re-import renumbered the speakers), nothing is written and the caller hears so.
+  const labelled = await prisma.$transaction(async (tx) => {
+    const res = await tx.callSpeaker.updateMany({ where: { recordingId: id, discordId: speakerId }, data: { displayName, linkedDiscordId: linked } })
+    if (res.count !== 1) return false
+    await tx.callRecording.update({
       where: { id },
       data: { speakerLabelsUpdatedAt: now, ...(rec.status === 'PUBLISHED' ? { status: 'IN_REVIEW' as const, publishedAt: null } : {}) },
-    }),
-  ])
-  return 'ok'
+    })
+    return true
+  })
+  return labelled ? 'ok' : 'not-found'
 }

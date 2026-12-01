@@ -314,3 +314,145 @@ export async function listImportedNeedingSummary(take = 10): Promise<Array<{ id:
     select: { id: true, sessionId: true },
   })
 }
+
+/** importMeta.sha256 keys that identify the audio (the fetched stream, the wav and the stored m4a mix). */
+const AUDIO_HASH_KEYS = ['m4a', 'wav', 'raw'] as const
+
+/** Thrown inside the transaction to roll it back when the guarded row update matched nothing. */
+class RowChangedError extends Error {}
+
+/** Diarizer label per synthetic speaker id (`xs:N` -> e.g. `SPEAKER_02`; `xs:0` -> null). Labels only, never text. */
+export type SpeakerLabelMap = Record<string, string | null>
+
+const isLabelMap = (v: unknown): v is SpeakerLabelMap =>
+  isObj(v) && Object.entries(v).every(([k, l]) => IMPORT_SPEAKER_ID.test(k) && (l === null || (typeof l === 'string' && l.length <= 64)))
+
+export interface TranscriptOnlyOptions {
+  /** Labels behind the new transcript's xs:N ids (from the merge). */
+  newLabels: SpeakerLabelMap
+  /**
+   * Labels behind the STORED transcript's ids, for rows imported before importMeta.speakerLabels existed: rebuilt by
+   * re-running the old merge, and trusted only when its transcript hash equals the stored one.
+   */
+  prev?: { labels: SpeakerLabelMap; transcriptSha256: string } | null
+  /** Replace even when a named speaker's label is gone from the new merge (that name is dropped). */
+  allowDroppedNames?: boolean
+  /**
+   * Replace even when the diarization (RTTM sha256) differs from the stored one, or cannot be compared. A new
+   * diarization renumbers the labels, so NO name is carried: every speaker is written unnamed, which also needs
+   * allowDroppedNames when any speaker was named. Only for a deliberate re-diarize (CLI --allow-rediarize).
+   */
+  allowDiarizationChange?: boolean
+  now?: Date
+}
+
+export type TranscriptOnlyOutcome =
+  | { id: string; action: 'replaced'; carriedNames: number }
+  | { id: string; action: 'unchanged' }
+  | { id: string | null; action: 'refused'; reason: string }
+
+/**
+ * Replace ONLY an imported call's transcript, importMeta, transcribedAt and speaker rows (a re-timed or
+ * re-transcribed import), keeping everything a reviewer did: title, summary, action items, chapters,
+ * summaryEditedAt, status, review and speaker labels. Speaker names (displayName, linkedDiscordId) move to the
+ * new xs:N id with the same diarizer label. Refuses: unknown or Discord rows, PUBLISHED / REJECTED rows, rows
+ * with redactions (their keys name old ids and times), a different audio file or length, and labels it cannot trust.
+ */
+export async function replaceImportedTranscript(p: ImportPayload, opts: TranscriptOnlyOptions): Promise<TranscriptOnlyOutcome> {
+  const now = opts.now ?? new Date()
+  const sha = transcriptSha256(p.segments)
+  if (!isLabelMap(opts.newLabels)) return { id: null, action: 'refused', reason: 'newLabels is not a label map' }
+  const missing = p.speakers.filter((s) => !(s.id in opts.newLabels)).map((s) => s.id)
+  if (missing.length) return { id: null, action: 'refused', reason: `no diarizer label for ${missing.join(', ')} (re-run merge)` }
+
+  const existing = await prisma.callRecording.findUnique({
+    where: { sessionId: p.sessionId },
+    select: {
+      id: true, source: true, status: true, updatedAt: true, mixKey: true, durationSec: true, importMeta: true,
+      redactedSpeakerIds: true, redactedSegmentIds: true,
+      speakers: { select: { discordId: true, displayName: true, linkedDiscordId: true } },
+    },
+  })
+  if (!existing) return { id: null, action: 'refused', reason: 'not in the database (use a normal import)' }
+  const refuse = (reason: string): TranscriptOnlyOutcome => ({ id: existing.id, action: 'refused', reason })
+  if (existing.source === 'DISCORD') return refuse('a Discord-recorded call has this session id')
+  if (existing.status === 'PUBLISHED' || existing.status === 'REJECTED') return refuse(`the call is ${existing.status}; it is never overwritten`)
+  if ((existing.redactedSpeakerIds ?? []).length > 0 || (existing.redactedSegmentIds ?? []).length > 0) return refuse('it has redactions, which name the old lines')
+  if ((existing.mixKey ?? null) !== (p.mix?.key ?? null)) return refuse('the audio key differs (transcript-only keeps the audio)')
+  if (existing.durationSec !== p.durationSec) return refuse(`the length differs (${existing.durationSec}s stored, ${p.durationSec}s new)`)
+
+  const oldMeta = isObj(existing.importMeta) ? existing.importMeta : {}
+  const oldSha = isObj(oldMeta.sha256) ? oldMeta.sha256 : {}
+  const newSha = isObj(p.importMeta.sha256) ? p.importMeta.sha256 : {}
+  const hash = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' && o[k] ? (o[k] as string) : null)
+  // Same audio: every audio hash both sides recorded must agree (no override: a different file is a new import).
+  const audioKeys = AUDIO_HASH_KEYS.filter((k) => hash(oldSha, k) && hash(newSha, k))
+  if (audioKeys.length === 0) return refuse('no audio sha256 to compare (stored or new importMeta.sha256 lacks m4a / wav / raw)')
+  const changedAudio = audioKeys.filter((k) => hash(oldSha, k) !== hash(newSha, k))
+  if (changedAudio.length) return refuse(`the audio differs (sha256 ${changedAudio.join(', ')}); transcript-only keeps the audio`)
+  // Same diarization: the label mapping below is only meaningful for the same RTTM.
+  const oldRttm = hash(oldSha, 'rttm')
+  const newRttm = hash(newSha, 'rttm')
+  // A different (or unprovable) diarization renumbers its labels, so no name can be carried: all are dropped.
+  const sameDiarization = !!oldRttm && !!newRttm && oldRttm === newRttm
+  if (!sameDiarization && !opts.allowDiarizationChange) {
+    return refuse(`${!oldRttm || !newRttm ? 'the diarization cannot be compared (no rttm sha256)' : 'the diarization changed (rttm sha256 differs)'}; speaker names cannot be carried over (--allow-rediarize --force replaces it with every speaker unnamed)`)
+  }
+  if (oldMeta.transcriptSha256 === sha) return { id: existing.id, action: 'unchanged' }
+
+  // Labels behind the stored ids: recorded at import (newer rows), else the caller's rebuild if its hash matches.
+  let prevLabels: SpeakerLabelMap | null = isLabelMap(oldMeta.speakerLabels) ? oldMeta.speakerLabels : null
+  if (!prevLabels && opts.prev) {
+    if (opts.prev.transcriptSha256 !== oldMeta.transcriptSha256) return refuse('the rebuilt old merge does not match the stored transcript (wrong backup?)')
+    if (!isLabelMap(opts.prev.labels)) return refuse('prev.labels is not a label map')
+    prevLabels = opts.prev.labels
+  }
+
+  const named = existing.speakers.filter((s) => s.displayName || s.linkedDiscordId)
+  if (named.length > 0 && !prevLabels && sameDiarization) return refuse('speakers are named but their diarizer labels are unknown (pass the pre-fix workdir)')
+  // xs:0 (no speaker) maps to xs:0; every other id maps through its label.
+  const keyOf = (id: string, labels: SpeakerLabelMap | null) => (id === 'xs:0' ? 'xs:0' : labels?.[id] ? `L:${labels[id]}` : null)
+  const nameByKey = new Map<string, { displayName: string | null; linkedDiscordId: string | null }>()
+  for (const s of sameDiarization ? named : []) {
+    const k = keyOf(s.discordId, prevLabels)
+    if (k) nameByKey.set(k, { displayName: s.displayName, linkedDiscordId: s.linkedDiscordId })
+  }
+  const newKeys = new Set(p.speakers.map((s) => keyOf(s.id, opts.newLabels)).filter((k): k is string => k !== null))
+  const dropped = sameDiarization
+    ? named.filter((s) => {
+        const k = keyOf(s.discordId, prevLabels)
+        return !k || !newKeys.has(k)
+      })
+    : named
+  if (dropped.length > 0 && !opts.allowDroppedNames) {
+    return refuse(`${dropped.length} named speaker(s) would lose their name (${sameDiarization ? 'no match in the new transcript' : 'the diarization changed'}); use --force to drop the names`)
+  }
+
+  let carriedNames = 0
+  const speakerRows = p.speakers.map((s) => {
+    const k = keyOf(s.id, opts.newLabels)
+    const name = k ? nameByKey.get(k) : undefined
+    if (name) carriedNames++
+    return { recordingId: existing.id, discordId: s.id, displayName: name?.displayName ?? null, linkedDiscordId: name?.linkedDiscordId ?? null, talkTimeSec: s.talkTimeSec, trackKey: null, trackBytes: null }
+  })
+  const meta = { ...p.importMeta, speakerLabels: opts.newLabels, transcriptSha256: sha, segments: p.segments.length, speakers: p.speakers.length }
+
+  // Lock order matches setSpeakerLabel (CallSpeaker, then CallRecording) so a concurrent label edit cannot deadlock
+  // with this. The guarded row update comes last; when it matches nothing (the row changed since it was read) the
+  // throw rolls the speaker rows back too, so nothing is written.
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.callSpeaker.deleteMany({ where: { recordingId: existing.id } })
+      await tx.callSpeaker.createMany({ data: speakerRows })
+      const res = await tx.callRecording.updateMany({
+        where: { id: existing.id, updatedAt: existing.updatedAt, status: { in: ['IN_REVIEW', 'PROCESSING', 'RECORDED'] } },
+        data: { transcript: p.segments as unknown as Prisma.InputJsonValue, importMeta: meta as Prisma.InputJsonValue, transcribedAt: now },
+      })
+      if (res.count !== 1) throw new RowChangedError()
+    })
+  } catch (err) {
+    if (err instanceof RowChangedError) return refuse('the call changed while importing; run again')
+    throw err
+  }
+  return { id: existing.id, action: 'replaced', carriedNames }
+}
