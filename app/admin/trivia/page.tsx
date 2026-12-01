@@ -4,8 +4,8 @@
 // the public repo), reported questions (disable = trivia.disabledQuestionIds), community suggestions ("Add to bank"),
 // recent rounds. Every write goes through /api/admin/trivia(/questions), which checks the admin again.
 // Gate: ADMIN_ROLE_IDS (isAdminDiscordId, fails closed). A visitor with no session gets a real 307 to log in from proxy.ts
-// before anything renders. A signed-in non-admin gets notFound(): the site's not-found page, but with a 200 status (the root
-// layout's Suspense has already sent the status by the time the page runs), and no admin data is rendered or sent.
+// before anything renders. A signed-in non-admin gets notFound(): the site's not-found page with a 404 status, and no admin
+// data is rendered or sent.
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";

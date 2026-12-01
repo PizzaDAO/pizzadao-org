@@ -7,7 +7,7 @@
 // <ToastProvider/> (see app/ui/shared/Toast.tsx), and strips them from the
 // URL so a refresh/share doesn't re-trigger the toast.
 //
-// Mounted once in app/layout.tsx (wrapped in <Suspense/> since it uses
+// Mounted once in app/layout.tsx (it wraps itself in <Suspense/> since it uses
 // useSearchParams) so it covers both `/` and `/dashboard/[id]` — the two
 // possible redirect targets from the callback route.
 "use client";
