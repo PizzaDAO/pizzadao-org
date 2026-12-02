@@ -117,7 +117,8 @@ function keysDeep(v: unknown, out = new Set<string>()): Set<string> {
 /** A clearly wrong but well-formed answer for any kind of question. */
 function wrongFor(q: TriviaQuestion): string {
   if (q.match.kind === "boolean") return q.answer === "true" ? "false" : "true";
-  if (q.match.kind === "number") return String(Number(q.answer) + 7);
+  // Step past the tolerance: some questions accept answers within a billion of the number.
+  if (q.match.kind === "number") return String(Number(q.answer) + 2 * (q.match.tolerance ?? 0) + 7);
   if (q.match.kind === "choice") return q.choices!.find((c) => c !== q.answer)!;
   return "zzzz nothing";
 }
