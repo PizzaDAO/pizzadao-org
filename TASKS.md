@@ -20,6 +20,10 @@ Imported from the project Google Sheet on 2026-10-04; this file is now the sourc
 ## Done
 
 | ID | Task | Priority | Done | PR | Notes |
+| call-chapter-timestamps | Call chapters land at the right times (model returns mm:ss, code converts) + chapters backfill script | done | 2026-12-01 | #491 | 13 Discord calls re-chaptered |
+| x-import-retime | X import: fix VAD token times, --no-vad, transcript-only re-import, summary drafts | done | 2026-12-02 | #492 | 20 imported calls retimed; published import left as is |
+| chapter-prompt-tighten | Tighter chapter rules; full spelling list in summary prompts | done | 2026-12-02 | #493 |  |
+| hydration-418 | Fix intermittent hydration error #418 on /join and /login; trivia test tolerance fix | done | 2026-12-02 | #494 | fixes flaky CI build check |
 | olive-55290 | Better action-item extraction from the full call transcript: complete lists, suggestedBy filled, no double processing | review | 2026-12-01 | #483 | all behind settings, off by default: calls.actionItemsRulesEnabled (stricter rules) and calls.actionExtractEnabled (two-pass extraction); no migration |
 | mushroom-71925 | PFP generator and member card fixes (call 11/29): bigger hover card, flat tan waist-up no-weapon portraits, X thread as style refs and admin PFP import, admin draw portrait for members | review | 2026-12-01 | #484 | no new drawings for thread members; import and draws run later from the admin pages |
 | garlic-48812 | Metalhead's call updates are current and cover the week (honest last call, crew calls this week, calendar button, review nudge, pre-rendered audio and preview) | review | 2026-12-01 | #482 | everything off by default behind settings; adds one table (CallUpdatesNotice), migration NOT applied to prod |
