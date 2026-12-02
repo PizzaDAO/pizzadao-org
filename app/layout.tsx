@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import localFont from "next/font/local";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getMessages } from "next-intl/server";
@@ -96,8 +96,14 @@ export default async function RootLayout({
             <GlobalBallotPreparer />
             <Suspense fallback={null}><SiteHeader /></Suspense>
             {/* No Suspense around the page: notFound() thrown under one cannot set the status, so a missing page
-                came back as a blank 200 (and a prerendered one was cached that way). */}
-            <div id="main-content">{children}</div>
+                came back as a blank 200 (and a prerendered one was cached that way).
+                The keyed Fragment is load-bearing: the page arrives as a lazy RSC element, and if its client chunk
+                is still loading when hydration reaches this div, React 19.2 suspends on the div itself, then
+                replays it and tries to claim the div's first child (<main>) as the div: hydration error #418.
+                Under a Fragment the suspend and replay happen on the Fragment fiber, which claims no DOM node. */}
+            <div id="main-content">
+              <Fragment key="page">{children}</Fragment>
+            </div>
           </Providers>
         </NextIntlClientProvider>
         {/* Suggestion + GitHub links - Fixed Bottom Right */}

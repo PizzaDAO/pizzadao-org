@@ -38,3 +38,18 @@ describe("no Suspense boundary around the page", () => {
     expect(suspenseBodies('<Suspense fallback={null}><div id="main-content">{children}</div></Suspense>')[0]).toMatch(/\{children\}/);
   });
 });
+
+// Without a boundary above, a host element whose direct child is a still-loading client element suspends on itself
+// during hydration; React then replays it and claims its first child as the element (#418, mismatch on
+// <div id="main-content"> vs the page's <main>). A keyed Fragment between them takes the suspend instead.
+describe("keyed Fragment between the layout's host element and the page", () => {
+  it("root layout", () => {
+    const src = stripComments(readFileSync(path.join(APP, "layout.tsx"), "utf8"));
+    expect(src).toMatch(/<div id="main-content">\s*<Fragment key="page">\{children\}<\/Fragment>\s*<\/div>/);
+  });
+
+  it("marketing layout", () => {
+    const src = stripComments(readFileSync(path.join(APP, "(marketing)/layout.tsx"), "utf8"));
+    expect(src).toMatch(/<div className="mk">\s*<Fragment key="providers">\s*<MarketingProviders>/);
+  });
+});

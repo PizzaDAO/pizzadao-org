@@ -1,5 +1,6 @@
 import "./marketing.css";
 import type { Metadata } from "next";
+import { Fragment } from "react";
 import MarketingProviders from "@/app/(marketing)/_site/MarketingProviders";
 import { marketingRobots } from "@/app/lib/marketing-site";
 
@@ -13,8 +14,12 @@ export const metadata: Metadata = {
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="mk">
-      {/* No Suspense around the page: it would turn notFound() into a blank 200 (see MarketingProviders). */}
-      <MarketingProviders>{children}</MarketingProviders>
+      {/* No Suspense around the page: it would turn notFound() into a blank 200 (see MarketingProviders).
+          The keyed Fragment keeps a still-loading client element from suspending on this div during
+          hydration (React error #418; see the root layout). */}
+      <Fragment key="providers">
+        <MarketingProviders>{children}</MarketingProviders>
+      </Fragment>
     </div>
   );
 }
