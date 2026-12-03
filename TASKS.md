@@ -9,17 +9,17 @@ Imported from the project Google Sheet on 2026-10-04; this file is now the sourc
 |----|------|-------|----------|-----|------|------|------|----|-------|
 | parmesan-10386 | Deliver POAPs automatically to people on the discord channel attendance | todo | P3 |  |  |  |  |  | manual POAP claims shipped in #192; automatic delivery still to do (later); 2026-11-21: paused by Snax |
 | marinara-32633 | generated nametags for rsvp'd members | todo | P2 |  |  |  |  |  |  |
-| calzone-93434 | Add Telegram login | review | P2 |  |  |  | plans/calzone-93434.md | #463 | account linking shipped in #128; sign in via the login bot (settings off by default, tester allowlist) |
-| website-refuse-closed-claims | Website: refuse claiming closed crew tasks | review | P3 |  | Snax | crews |  | #460 | follow-up from plans/discord-task-command.md: Discord already refuses closed tasks, the website does not |
-| bellpepper-80127 | Idea para dashboard: carpeta para subir memes de pizzadao y bennys xD | review | P2 |  |  |  | plans/bellpepper-80127.md | 462 | off until memes.enabled is switched on |
-| pineapple-84122 | Auto-Invite member to event or one is near their city | review | P2 |  |  |  | plans/pineapple-84122.md | 465 | opt-out invites; rsv-pizza feed PR 1397 |
 | pineapple-71302 | add a email claiming system for memebes to claim a unique pizzadao emails | todo | P3 |  |  |  | plans/pineapple-71302-pizzadao-emails.md |  | 2026-10-17: on hold, not yet (Snax); 2026-11-21: only members level 8+ can claim |
-| neapolitan-96018 | Crew page with start crew call button | review | P2 |  | Snax | crews | plans/neapolitan-96018.md | #466 | moved back from Done 2026-11-14: no evidence it shipped |
-| discord-guild-channels-timeout | Discord: GET /guilds/{id}/channels times out in prod | review | P2 |  |  |  |  | #460 | found in plans/diavola-24729.md: GET /guilds/{id}/channels times out in prod; blanks public channel names on profiles and recaps |
 
 ## Done
 
 | ID | Task | Priority | Done | PR | Notes |
+| calzone-93434 | Add Telegram login | P2 | 2026-11-22 | #463 | account linking shipped in #128; sign in via the login bot (settings off by default, tester allowlist) |
+| website-refuse-closed-claims | Website: refuse claiming closed crew tasks | P3 | 2026-11-21 | #460 | follow-up from plans/discord-task-command.md: Discord already refuses closed tasks, the website does not |
+| bellpepper-80127 | Idea para dashboard: carpeta para subir memes de pizzadao y bennys xD | P2 | 2026-11-21 | #462 | off until memes.enabled is switched on |
+| pineapple-84122 | Auto-Invite member to event or one is near their city | P2 | 2026-11-22 | #465 | opt-out invites; rsv-pizza feed PR 1397 |
+| neapolitan-96018 | Crew page with start crew call button | P2 | 2026-11-21 | #466 | moved back from Done 2026-11-14: no evidence it shipped |
+| discord-guild-channels-timeout | Discord: GET /guilds/{id}/channels times out in prod | P2 | 2026-11-21 | #460 | found in plans/diavola-24729.md: GET /guilds/{id}/channels times out in prod; blanks public channel names on profiles and recaps |
 | call-chapter-timestamps | Call chapters land at the right times (model returns mm:ss, code converts) + chapters backfill script | done | 2026-12-01 | #491 | 13 Discord calls re-chaptered |
 | x-import-retime | X import: fix VAD token times, --no-vad, transcript-only re-import, summary drafts | done | 2026-12-02 | #492 | 20 imported calls retimed; published import left as is |
 | chapter-prompt-tighten | Tighter chapter rules; full spelling list in summary prompts | done | 2026-12-02 | #493 |  |
