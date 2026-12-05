@@ -129,9 +129,10 @@ async function defaultAgendaFor(crewId: string | null): Promise<string> {
 async function occurrenceFor(s: WelcomeSession, deps: WelcomeDeps, env: Env): Promise<{ key: string | null; dayAt: Date }> {
   let eventId = s.eventId
   let dayAt = s.startedAt
-  if (s.channelId && deps.resolveEvent) {
+  // A session that reports its event id needs no lookup: the recorder heartbeat (every ~20 s) must not list events.
+  if (!eventId && s.channelId && deps.resolveEvent) {
     const ev = await deps.resolveEvent(s.channelId).catch(() => null)
-    if (ev && (!eventId || ev.id === eventId)) {
+    if (ev) {
       eventId = ev.id
       dayAt = ev.startsAt
     }

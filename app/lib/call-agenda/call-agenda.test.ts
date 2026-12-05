@@ -24,6 +24,7 @@ import { buildAgendaBullets, daysOverdue, parseActionItems, parseAgendaLinks, fo
 import { clearPostFilterCache } from '@/app/lib/calls/post-filters'
 import { clearSettingsCache } from '@/app/lib/settings'
 import { enqueueMirror } from '@/app/lib/telegram/city-posts'
+import { clearScheduledEventsCache } from '@/app/lib/discord-rest'
 import { runCallAgenda, resolveCrewChannel, fetchUpcomingEvents } from './run'
 
 const NOW = new Date('2026-10-29T15:00:00Z')
@@ -141,6 +142,7 @@ describe('runCallAgenda', () => {
   const saved = { ...process.env }
   beforeEach(() => {
     vi.clearAllMocks()
+    clearScheduledEventsCache()
     clearPostFilterCache()
     vi.mocked(prisma.appSetting.findMany).mockResolvedValue([])
     process.env.DISCORD_BOT_TOKEN = 'tok'
@@ -166,6 +168,14 @@ describe('runCallAgenda', () => {
   it('only considers call-channel events inside the lead window', async () => {
     const got = await fetchUpcomingEvents({ now: NOW, horizonMs: 30 * 60 * 1000, fetchImpl: fetchEvents })
     expect(got.map((e) => e.id)).toEqual(['111111111111111111'])
+  })
+
+  it('the three cron steps (agenda, nudge, prepare) share one scheduled-events fetch', async () => {
+    const f = vi.fn(fetchEvents)
+    const args = { now: NOW, horizonMs: 30 * 60 * 1000, fetchImpl: f as unknown as typeof fetch }
+    await Promise.all([fetchUpcomingEvents(args), fetchUpcomingEvents({ ...args, horizonMs: 60 * 60 * 1000 })])
+    await fetchUpcomingEvents({ ...args, horizonMs: 24 * 60 * 60 * 1000 })
+    expect(f).toHaveBeenCalledTimes(1)
   })
 
   it('does nothing when disabled', async () => {

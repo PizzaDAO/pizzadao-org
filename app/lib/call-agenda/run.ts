@@ -14,7 +14,7 @@ import { prisma } from '@/app/lib/db'
 import { getCrewMappings, fetchOpenCrewTasksForCrew, type CrewOption } from '@/app/lib/crew-mappings'
 import { resolveCrewForEvent } from '@/app/lib/calls/crew-map'
 import { getGuildChannels, normalizeChannelName } from '@/app/lib/discord-channels'
-import { postDiscordMessage, DiscordPostError } from '@/app/lib/discord-rest'
+import { postDiscordMessage, DiscordPostError, listGuildScheduledEvents } from '@/app/lib/discord-rest'
 import { isCrewExcluded, loadPostFilter, mentionsBlockedTerm, type PostFilter } from '@/app/lib/calls/post-filters'
 import { SITE_URL } from '@/app/lib/site-url'
 import { savedChannelId } from '@/app/lib/settings/channels'
@@ -58,12 +58,8 @@ export async function fetchUpcomingEvents(
   const guild = env.DISCORD_GUILD_ID?.trim()
   if (!token || !guild) throw new Error('DISCORD_BOT_TOKEN / DISCORD_GUILD_ID not configured')
   const callChannel = (await savedChannelId('discord.callVoiceChannelId')) || env.CALL_VOICE_CHANNEL_ID?.trim() || DEFAULT_CALL_VOICE_CHANNEL_ID
-  const res = await (o.fetchImpl ?? fetch)(`${API}/guilds/${guild}/scheduled-events`, {
-    headers: { Authorization: `Bot ${token}` },
-    signal: AbortSignal.timeout(8000),
-  })
-  if (!res.ok) throw new Error(`Discord scheduled events HTTP ${res.status}`)
-  const raw = (await res.json()) as Array<{ id: string; name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
+  // Memoized per guild (one fetch per cron run across agenda / nudge / prepare); a failure throws "Discord scheduled events HTTP <status>".
+  const raw = (await listGuildScheduledEvents({ guildId: guild, botToken: token, fetchImpl: o.fetchImpl, timeoutMs: 8000 })) as Array<{ id: string; name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
   const t0 = o.now.getTime()
   const out: ScheduledEvent[] = []
   for (const e of raw) {

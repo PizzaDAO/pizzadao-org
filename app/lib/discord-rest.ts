@@ -230,6 +230,142 @@ export interface DiscordScheduledEventRaw {
   recurrence_rule?: Record<string, unknown> | null;
 }
 
+
+/** A failed GET /guilds/{guild}/scheduled-events (list). */
+export class ScheduledEventsListError extends Error {
+  constructor(
+    readonly status: number,
+    readonly retryAfterMs: number | null = null,
+    readonly cloudflare = false,
+  ) {
+    super(`Discord scheduled events HTTP ${status}`);
+    this.name = "ScheduledEventsListError";
+  }
+}
+
+export interface ListScheduledEventsOptions {
+  guildId: string;
+  botToken: string;
+  fetchImpl?: typeof fetch;
+  /** Per-request timeout (default 8s). */
+  timeoutMs?: number;
+  /** Longest 429 wait this caller can afford (default and cap 12s; 0 = never wait); a longer one throws at once. */
+  maxWaitMs?: number;
+  /** Total attempts including the first (default 2: one retry after a short 429). */
+  maxAttempts?: number;
+  /** Wait to assume when a 429 names none (default: none, so it throws). */
+  defaultWaitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long a parsed list is reused (default 30s). */
+  ttlMs?: number;
+}
+
+const LIST_TTL_MS = 30_000;
+const LIST_MAX_WAIT_MS = 12_000;
+/** A 429 is remembered this long at most (Discord's bucket resets every 10 s). */
+const LIST_FAIL_MAX_MS = 10_000;
+
+interface ListCacheEntry {
+  fetchImpl: typeof fetch;
+  at: number;
+  value?: DiscordScheduledEventRaw[];
+  pending?: Promise<DiscordScheduledEventRaw[]>;
+  /** A recent 429: later callers fail fast until `until` instead of waiting or refetching. */
+  failure?: { error: ScheduledEventsListError; until: number };
+}
+// Discord's list route is a 1 request / 10 s bucket per bot, and the crons list it back to back,
+// so one fetch per guild is shared in-process: memoized for a short TTL, concurrent calls share a promise.
+// An entry only serves the same fetchImpl (the global fetch in production), so test doubles never leak.
+const listCache = new Map<string, ListCacheEntry>();
+
+/** Drop the memoized list (after a write, and in tests). */
+export function clearScheduledEventsCache(guildId?: string): void {
+  if (guildId) listCache.delete(guildId);
+  else listCache.clear();
+}
+
+async function fetchScheduledEventList(o: ListScheduledEventsOptions, doFetch: typeof fetch): Promise<DiscordScheduledEventRaw[]> {
+  const sleep = o.sleep ?? defaultSleep;
+  const budget = Math.min(o.maxWaitMs ?? LIST_MAX_WAIT_MS, LIST_MAX_WAIT_MS);
+  const maxAttempts = o.maxAttempts ?? 2;
+  for (let attempt = 1; ; attempt++) {
+    const res = await doFetch(`https://discord.com/api/v10/guilds/${o.guildId}/scheduled-events`, {
+      headers: { Authorization: `Bot ${o.botToken}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(o.timeoutMs ?? 8000),
+    });
+    if (res.ok) return (await res.json()) as DiscordScheduledEventRaw[];
+    if (res.status !== 429) throw new ScheduledEventsListError(res.status);
+    const text = await res.text().catch(() => "");
+    const rl = parseRateLimit(res.headers, text);
+    let wait = rl.retryAfterMs;
+    const resetAfter = res.headers.get("x-ratelimit-reset-after");
+    if (wait === null && resetAfter && Number.isFinite(Number(resetAfter))) wait = Math.ceil(Number(resetAfter) * 1000);
+    if (wait === null && !rl.cloudflare) wait = o.defaultWaitMs ?? null;
+    if (attempt < maxAttempts && !rl.cloudflare && wait !== null && wait <= budget) {
+      await sleep(wait + 250);
+      continue;
+    }
+    throw new ScheduledEventsListError(429, wait, rl.cloudflare);
+  }
+}
+
+/**
+ * List a guild's scheduled events (bot token): memoized per guild for `ttlMs`, concurrent calls
+ * share one request, and a short 429 (`retry_after` / `x-ratelimit-reset-after` within the caller's
+ * budget) is waited out and retried. A 429 that still fails is remembered for up to 10 s so later
+ * callers fail fast. Anything else throws ScheduledEventsListError. Callers filter. A caller never
+ * waits longer than its own timeout + wait budget, even when it joins someone else's request.
+ */
+export async function listGuildScheduledEvents(o: ListScheduledEventsOptions): Promise<DiscordScheduledEventRaw[]> {
+  const doFetch = o.fetchImpl ?? fetch;
+  const hit = listCache.get(o.guildId);
+  let pending: Promise<DiscordScheduledEventRaw[]>;
+  if (hit && hit.fetchImpl === doFetch && hit.pending) {
+    pending = hit.pending;
+  } else if (hit && hit.fetchImpl === doFetch && hit.value && Date.now() - hit.at < (o.ttlMs ?? LIST_TTL_MS)) {
+    return hit.value;
+  } else if (hit && hit.fetchImpl === doFetch && hit.failure && Date.now() < hit.failure.until) {
+    throw hit.failure.error;
+  } else {
+    const entry: ListCacheEntry = { fetchImpl: doFetch, at: 0 };
+    entry.pending = fetchScheduledEventList(o, doFetch).then(
+      (value) => {
+        entry.value = value;
+        entry.at = Date.now();
+        entry.pending = undefined;
+        return value;
+      },
+      (err) => {
+        entry.pending = undefined;
+        if (err instanceof ScheduledEventsListError && err.status === 429) {
+          entry.failure = { error: err, until: Date.now() + Math.min(err.retryAfterMs ?? LIST_FAIL_MAX_MS, LIST_FAIL_MAX_MS) };
+        } else if (listCache.get(o.guildId) === entry) {
+          listCache.delete(o.guildId); // other failures are not cached
+        }
+        throw err;
+      },
+    );
+    listCache.set(o.guildId, entry);
+    pending = entry.pending;
+  }
+  // Every attempt may take the timeout, and every retry may first wait out its 429.
+  const attempts = (o.maxWaitMs ?? LIST_MAX_WAIT_MS) > 0 ? (o.maxAttempts ?? 2) : 1; // never waiting means no retry
+  const waitMs = Math.min(o.maxWaitMs ?? LIST_MAX_WAIT_MS, LIST_MAX_WAIT_MS);
+  const budgetMs = attempts * (o.timeoutMs ?? 8000) + (waitMs > 0 ? (attempts - 1) * (waitMs + 250) : 0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ScheduledEventsListError(504)), budgetMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * GET/PATCH a guild scheduled event (bot token). A short JSON 429 is waited out and retried (a 429
  * changed nothing); a Cloudflare block or any other error throws DiscordPostError. PATCH sends
@@ -247,6 +383,23 @@ export async function discordScheduledEventRequest(
   if (!id.test(req.guildId) || (req.eventId !== undefined && !id.test(req.eventId))) {
     throw new DiscordPostError("Bad guild or event id", 400);
   }
+  if (req.method === "GET" && !req.eventId) {
+    try {
+      return await listGuildScheduledEvents({ guildId: req.guildId, botToken: req.botToken, fetchImpl: opts.fetchImpl, maxWaitMs, maxAttempts, defaultWaitMs: 1000, sleep });
+    } catch (err) {
+      if (err instanceof ScheduledEventsListError) {
+        throw new DiscordPostError(
+          err.status === 429 ? "Discord rate limit on scheduled events" : `Discord API error ${err.status} on scheduled events`,
+          err.status,
+          err.retryAfterMs,
+          err.cloudflare,
+        );
+      }
+      throw err;
+    }
+  }
+  // A write may change the list: never serve a stale one after it.
+  if (req.method !== "GET") clearScheduledEventsCache(req.guildId);
   const url = `https://discord.com/api/v10/guilds/${req.guildId}/scheduled-events${req.eventId ? `/${req.eventId}` : ""}`;
   const headers: Record<string, string> = { Authorization: `Bot ${req.botToken}` };
   if (req.method === "PATCH" || req.method === "POST") headers["Content-Type"] = "application/json";
@@ -263,7 +416,10 @@ export async function discordScheduledEventRequest(
   for (let attempt = 1; ; attempt++) {
     const res = await doFetch(url, init);
     const text = await res.text();
-    if (res.ok) return JSON.parse(text) as DiscordScheduledEventRaw | DiscordScheduledEventRaw[];
+    if (res.ok) {
+      if (req.method !== "GET") clearScheduledEventsCache(req.guildId); // the write is in: the next list must see it
+      return JSON.parse(text) as DiscordScheduledEventRaw | DiscordScheduledEventRaw[];
+    }
     if (res.status === 429) {
       const { retryAfterMs, cloudflare } = parseRateLimit(res.headers, text);
       const wait = retryAfterMs ?? 1000;

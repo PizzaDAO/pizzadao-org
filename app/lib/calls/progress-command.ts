@@ -13,6 +13,7 @@ import { savedChannelId } from '@/app/lib/settings/channels'
 import { loadSettings } from '@/app/lib/settings'
 import { resolveToggle, toggleEnabled } from '@/app/lib/settings/toggles'
 import { makeEmbed, type Embed, type EmbedAuthor } from '@/app/lib/discord-interactions/embeds'
+import { listGuildScheduledEvents, ScheduledEventsListError } from '@/app/lib/discord-rest'
 import { buildProgressReport, type ProgressDeps, type ProgressSettings } from '@/app/lib/calls/progress-report'
 
 const API = 'https://discord.com/api/v10'
@@ -39,18 +40,20 @@ export async function loadProgressSettings(): Promise<ProgressSettings> {
 }
 
 /** The event in progress in the call voice channel: ACTIVE, else one scheduled around now. */
-export async function currentCallEvent(o: { now?: Date; fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv } = {}): Promise<{ id: string; name: string; startsAt: Date | null } | null> {
+export async function currentCallEvent(o: { now?: Date; fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv; timeoutMs?: number; maxWaitMs?: number } = {}): Promise<{ id: string; name: string; startsAt: Date | null } | null> {
   const env = o.env ?? process.env
   const token = env.DISCORD_BOT_TOKEN?.trim()
   const guild = env.DISCORD_GUILD_ID?.trim()
   if (!token || !guild) return null
   const channel = (await savedChannelId('discord.callVoiceChannelId')) || env.CALL_VOICE_CHANNEL_ID?.trim() || DEFAULT_CALL_VOICE_CHANNEL_ID
-  const res = await (o.fetchImpl ?? fetch)(`${API}/guilds/${guild}/scheduled-events`, {
-    headers: { Authorization: `Bot ${token}` },
-    signal: AbortSignal.timeout(5000),
-  })
-  if (!res.ok) return null
-  const raw = (await res.json()) as Array<{ id: string; name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
+  let raw: Array<{ id: string; name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
+  try {
+    // Interactive command: only a short 429 wait is affordable.
+    raw = await listGuildScheduledEvents({ guildId: guild, botToken: token, fetchImpl: o.fetchImpl, timeoutMs: o.timeoutMs ?? 5000, maxWaitMs: o.maxWaitMs ?? 2500 })
+  } catch (err) {
+    if (err instanceof ScheduledEventsListError) return null
+    throw err
+  }
   const now = (o.now ?? new Date()).getTime()
   const inChannel = raw.filter((e) => e.channel_id === channel)
   const active = inChannel.find((e) => e.status === 2)
