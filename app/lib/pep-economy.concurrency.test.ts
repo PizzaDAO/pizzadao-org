@@ -655,12 +655,14 @@ describe.skipIf(!isLocal)('$PEP economy under concurrency (real Postgres)', () =
     handledBy: (id: number) => L.missions.getCompletionForReview(id),
     syncCard: vi.fn(async () => 'edited'),
     announce: vi.fn(async () => undefined),
+    precheck: async () => null,
     followup: vi.fn(async () => undefined),
   })
   const decisionJob = (action: 'approve' | 'release' | 'reject', completionId: number, reviewerId: string, reason?: string) => ({
     action,
     completionId,
     reviewerId,
+    roles: [] as string[],
     reason,
     applicationId: 'app-it',
     token: `tok-${reviewerId}`,

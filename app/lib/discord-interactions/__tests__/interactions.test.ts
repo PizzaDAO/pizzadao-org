@@ -651,17 +651,41 @@ describe('POST /api/discord/interactions', () => {
       expect(approveMission).toHaveBeenCalledWith(USER, 42, 'Invited @friend in March', 'discord')
     })
 
-    it('a signed click from a non-reviewer is refused (ephemeral)', async () => {
-      const body = await (await post(button('mr:approve:42', ['123']))).json()
-      expect(body).toMatchObject({ type: 4, data: { flags: 64 } })
-      expect(after).not.toHaveBeenCalled()
+    // Runs the deferred job with Discord's follow-up endpoint stubbed; returns what it posted.
+    async function runDeferred(): Promise<string> {
+      const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
+      vi.stubGlobal('fetch', fetchMock)
+      try {
+        await (after.mock.calls[0][0] as () => Promise<void>)()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      const call = fetchMock.mock.calls[0] as unknown as [string, { body: string }] | undefined
+      return call ? JSON.parse(call[1].body).embeds[0].description : ''
+    }
+
+    it('a signed click from a non-reviewer is deferred, then refused with an ephemeral follow-up', async () => {
+      expect(await (await post(button('mr:approve:42', ['123']))).json()).toEqual({ type: 6 })
+      expect(after).toHaveBeenCalledTimes(1)
+      expect(await runDeferred()).toMatch(/can't review Level 3/)
+      expect(approveMission).not.toHaveBeenCalled()
     })
 
-    it('with MISSION_REVIEW_CARDS_ENABLED off the buttons only answer "turned off"', async () => {
+    it('Approve whose lookup fails on a note-required mission defers; the job refuses and approveMission is not called', async () => {
+      const row = { discordId: OTHER_ID, level: 3, status: 'PENDING', holdReason: null, reviewedBy: null, reviewedAt: null, noteRequired: true }
+      getCompletionForReview.mockReset().mockRejectedValueOnce(new Error('cold db')).mockResolvedValue(row)
+      expect(await (await post(button('mr:approve:42'))).json()).toEqual({ type: 6 })
+      expect(await runDeferred()).toMatch(/needs a note/)
+      expect(approveMission).not.toHaveBeenCalled()
+    })
+
+    it('with MISSION_REVIEW_CARDS_ENABLED off the deferred job only answers "turned off"', async () => {
       delete process.env.MISSION_REVIEW_CARDS_ENABLED
-      const body = await (await post(button('mr:approve:42'))).json()
-      expect(body.data.embeds[0].description).toMatch(/turned off/)
+      expect(await (await post(button('mr:release:42'))).json()).toEqual({ type: 6 })
       expect(getCompletionForReview).not.toHaveBeenCalled()
+      expect(await runDeferred()).toMatch(/turned off/)
+      expect(getCompletionForReview).not.toHaveBeenCalled()
+      expect(approveMission).not.toHaveBeenCalled()
     })
   })
 

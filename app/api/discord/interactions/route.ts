@@ -90,7 +90,7 @@ import { canReviewMission, dprOnlyMinLevel } from "@/app/lib/mission-review-acce
 import { invalidateProgressCache } from "@/app/lib/mission-cache";
 import { reviewCardsEnabled, syncReviewCard } from "@/app/lib/mission-verify/review-cards";
 import { postEphemeralFollowup, runReviewDecision, type ReviewDecisionJob } from "@/app/lib/mission-verify/review-decision";
-import type { MissionReviewDeps } from "@/app/lib/discord-interactions/mission-review";
+import { checkReview, type MissionReviewDeps } from "@/app/lib/discord-interactions/mission-review";
 import type { FollowUpInteractionDeps } from "@/app/lib/discord-interactions/followups";
 import { applyMemberAction, setDoneUrl } from "@/app/lib/followups/actions";
 import { linkOffered } from "@/app/lib/followups/done-url";
@@ -344,6 +344,10 @@ function decideReview(job: ReviewDecisionJob) {
     await runReviewDecision(job, {
       approve: (reviewerId, id, note) => approveMission(reviewerId, id, note, "discord"),
       reject: (reviewerId, id, reason) => rejectMission(reviewerId, id, reason, "discord"),
+      precheck: async (j) => {
+        const c = await checkReview(j, missionReview);
+        return c.ok ? null : { headline: c.headline, detail: c.detail };
+      },
       handledBy: getCompletionForReview,
       syncCard: (id, card) => syncReviewCard(id, undefined, card),
       announce: (discordId, levelsPaid) => announceMissionResults({ discordId, trigger: "review", approvedTitles: [], levelsPaid }),
@@ -407,7 +411,7 @@ const reminders: ReminderInteractionDeps = {
   },
 };
 
-function deps(guildId: string | undefined, settings: Settings): HandlerDeps {
+function deps(guildId: string | undefined, settings: Settings | undefined): HandlerDeps {
   // One member lookup per request, shared by the name and PFP deps.
   const memo = new Map<string, ReturnType<typeof memberNamesByDiscordId>>()
   const lookupMember = async (id: string) => {
@@ -491,7 +495,11 @@ export async function POST(req: Request) {
   }
 
   try {
-    const res = await handleInteraction(interaction, deps(process.env.DISCORD_GUILD_ID?.trim(), await loadSettings()));
+    // Review-card buttons and modals (mr:) answer within Discord's 3 s: they never use settings here
+    // (only the admin grant cap does), so skip the DB read on their critical path.
+    const customId = interaction.data?.custom_id ?? "";
+    const settings = customId.startsWith("mr:") ? undefined : await loadSettings();
+    const res = await handleInteraction(interaction, deps(process.env.DISCORD_GUILD_ID?.trim(), settings));
     return NextResponse.json(res);
   } catch (err) {
     console.error("[discord/interactions] handler failed:", err);
