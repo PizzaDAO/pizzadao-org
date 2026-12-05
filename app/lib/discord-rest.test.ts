@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { postDiscordMessage, DiscordPostError, parseRateLimit, listGuildScheduledEvents, clearScheduledEventsCache } from "./discord-rest";
+import { postDiscordMessage, DiscordPostError, parseRateLimit, listGuildScheduledEvents, clearScheduledEventsCache, discordScheduledEventRequest } from "./discord-rest";
 
 const BOT = { kind: "bot" as const, channelId: "123", botToken: "test-bot-token" };
 const HOOK = { kind: "webhook" as const, url: "https://discord.test/api/webhooks/1/abc" };
@@ -164,5 +164,78 @@ describe("listGuildScheduledEvents", () => {
     const sleep = vi.fn(async () => {});
     await expect(listGuildScheduledEvents({ ...base, fetchImpl: fetchImpl as typeof fetch, sleep })).rejects.toThrow("HTTP 429");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("listGuildScheduledEvents failure handling", () => {
+  const base = { guildId: "1", botToken: "tok" };
+  const list = [{ id: "e1" }];
+  const limited = (retryAfter: number) => res(429, JSON.stringify({ retry_after: retryAfter }), { "content-type": "application/json" });
+  beforeEach(() => clearScheduledEventsCache());
+
+  it("remembers a 429 so later callers fail fast without waiting or refetching, until the reset", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn().mockResolvedValueOnce(limited(60)).mockImplementation(async () => res(200, JSON.stringify(list)));
+      const sleep = vi.fn(async () => {});
+      await expect(listGuildScheduledEvents({ ...base, fetchImpl, sleep })).rejects.toThrow("HTTP 429");
+      await expect(listGuildScheduledEvents({ ...base, fetchImpl, sleep })).rejects.toThrow("HTTP 429");
+      await expect(listGuildScheduledEvents({ ...base, fetchImpl, sleep })).rejects.toThrow("HTTP 429");
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(10_500);
+      expect(await listGuildScheduledEvents({ ...base, fetchImpl, sleep })).toEqual(list);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("maxWaitMs 0 never sleeps", async () => {
+    const fetchImpl = vi.fn(async () => limited(1));
+    const sleep = vi.fn(async () => {});
+    await expect(listGuildScheduledEvents({ ...base, fetchImpl: fetchImpl as typeof fetch, sleep, maxWaitMs: 0 })).rejects.toThrow("HTTP 429");
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("a caller joining a slow in-flight fetch gives up at its own deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn(() => new Promise<Response>(() => undefined));
+      void listGuildScheduledEvents({ ...base, fetchImpl: fetchImpl as unknown as typeof fetch, timeoutMs: 60_000 }).catch(() => undefined);
+      const joined = listGuildScheduledEvents({ ...base, fetchImpl: fetchImpl as unknown as typeof fetch, timeoutMs: 3000, maxWaitMs: 0 });
+      const assertion = expect(joined).rejects.toThrow("HTTP 504");
+      await vi.advanceTimersByTimeAsync(3100);
+      await assertion;
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("discordScheduledEventRequest list form", () => {
+  const req = { method: "GET" as const, guildId: "12345", botToken: "tok" };
+  beforeEach(() => clearScheduledEventsCache());
+
+  it("honors maxAttempts and waits 1 s when a 429 names no retry_after", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(res(429, "{}", { "content-type": "application/json" }));
+    const sleep = vi.fn(async () => {});
+    await expect(discordScheduledEventRequest(req, { fetchImpl, sleep, maxAttempts: 3 })).rejects.toBeInstanceOf(DiscordPostError);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(sleep).toHaveBeenNthCalledWith(1, 1250);
+  });
+
+  it("clears the memo after a successful PATCH so the next list refetches", async () => {
+    const fetchImpl = vi.fn(async (_u: unknown, init?: RequestInit) =>
+      init?.method === "PATCH" ? res(200, JSON.stringify({ id: "e1" })) : res(200, JSON.stringify([{ id: "e1" }])),
+    );
+    const opts = { fetchImpl: fetchImpl as unknown as typeof fetch };
+    await discordScheduledEventRequest(req, opts);
+    await discordScheduledEventRequest(req, opts);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await discordScheduledEventRequest({ ...req, method: "PATCH", eventId: "67890", body: { name: "x" } }, opts);
+    await discordScheduledEventRequest(req, opts);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 });

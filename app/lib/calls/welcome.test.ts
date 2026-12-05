@@ -126,9 +126,19 @@ describe('welcomeOrderForSession', () => {
   it('takes the date from the event start, not the session start', async () => {
     const h = harness()
     const resolveEvent = async () => ({ id: '777', startsAt: new Date('2026-11-15T23:30:00Z') })
-    const late = session({ streamLinkOverride: STREAM, startedAt: new Date('2026-11-16T00:10:00Z') })
+    const late = session({ eventId: null, streamLinkOverride: STREAM, startedAt: new Date('2026-11-16T00:10:00Z') })
     const out = await welcomeOrderForSession(late, { ...h.deps, resolveEvent, now: () => new Date('2026-11-16T00:12:00Z'), env: { VERCEL_ENV: 'production', ANNOUNCE_TIMEZONE: 'America/New_York' } })
     expect(out?.content).toContain('November 15, 2026')
+  })
+
+  it('does not look up the event when the session already reports its event id (heartbeat stays cheap)', async () => {
+    const h = harness()
+    const resolveEvent = vi.fn(async () => ({ id: '777', startsAt: START }))
+    await welcomeOrderForSession(session({ streamLinkOverride: STREAM }), { ...h.deps, resolveEvent })
+    await welcomeOrderForSession(session({ streamLinkOverride: STREAM }), { ...h.deps, resolveEvent })
+    expect(resolveEvent).not.toHaveBeenCalled()
+    await welcomeOrderForSession(session({ eventId: null, sessionId: 's9', streamLinkOverride: STREAM }), { ...h.deps, resolveEvent })
+    expect(resolveEvent).toHaveBeenCalledTimes(1)
   })
 
   it('posts exactly once per occurrence, also for a restarted recorder (new session, same event and day)', async () => {

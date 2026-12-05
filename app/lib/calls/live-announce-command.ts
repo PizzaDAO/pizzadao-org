@@ -69,7 +69,8 @@ async function isCommunityCallEvent(ev: { id: string; name: string }, settings: 
 /** The community call's event in the call voice channel, when `channelId` is that channel (for a session with no event id). */
 export async function resolveSessionEvent(channelId: string): Promise<{ id: string; startsAt: Date } | null> {
   if (channelId !== (await callVoiceChannel())) return null
-  const ev = await currentCallEvent().catch(() => null)
+  // Runs on the recorder heartbeat (the live-state route answers within 5 s): never wait out a 429.
+  const ev = await currentCallEvent({ timeoutMs: 3000, maxWaitMs: 0 }).catch(() => null)
   if (!ev || !ev.startsAt || !(await isCommunityCallEvent(ev, await loadSettings()))) return null
   return { id: ev.id, startsAt: ev.startsAt }
 }

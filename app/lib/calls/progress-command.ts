@@ -40,7 +40,7 @@ export async function loadProgressSettings(): Promise<ProgressSettings> {
 }
 
 /** The event in progress in the call voice channel: ACTIVE, else one scheduled around now. */
-export async function currentCallEvent(o: { now?: Date; fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv } = {}): Promise<{ id: string; name: string; startsAt: Date | null } | null> {
+export async function currentCallEvent(o: { now?: Date; fetchImpl?: typeof fetch; env?: NodeJS.ProcessEnv; timeoutMs?: number; maxWaitMs?: number } = {}): Promise<{ id: string; name: string; startsAt: Date | null } | null> {
   const env = o.env ?? process.env
   const token = env.DISCORD_BOT_TOKEN?.trim()
   const guild = env.DISCORD_GUILD_ID?.trim()
@@ -49,7 +49,7 @@ export async function currentCallEvent(o: { now?: Date; fetchImpl?: typeof fetch
   let raw: Array<{ id: string; name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
   try {
     // Interactive command: only a short 429 wait is affordable.
-    raw = await listGuildScheduledEvents({ guildId: guild, botToken: token, fetchImpl: o.fetchImpl, timeoutMs: 5000, maxWaitMs: 2500 })
+    raw = await listGuildScheduledEvents({ guildId: guild, botToken: token, fetchImpl: o.fetchImpl, timeoutMs: o.timeoutMs ?? 5000, maxWaitMs: o.maxWaitMs ?? 2500 })
   } catch (err) {
     if (err instanceof ScheduledEventsListError) return null
     throw err
