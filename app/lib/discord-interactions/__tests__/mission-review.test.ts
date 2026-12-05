@@ -112,6 +112,28 @@ describe('review buttons and modal submits answer before any I/O', () => {
     expect(decide).toHaveBeenCalledTimes(1)
   })
 
+  it('Approve on an already-decided card answers "Already handled" at once', async () => {
+    current = target({ status: 'APPROVED', reviewedBy: '100000000000000077', reviewedAt: new Date() })
+    const res = await handleInteraction(click('mr:approve:42', [CAPO]), deps())
+    expect(text(res)).toMatch(/Already handled/)
+    expect(refresh).toHaveBeenCalled()
+    expect(decide).not.toHaveBeenCalled()
+  })
+
+  it('a failed Approve lookup on a note-required mission defers, and the job refuses without a note', async () => {
+    current = target({ noteRequired: true })
+    const real = review.target
+    review.target = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockImplementation(real)
+    const { job, check } = await deferred(click('mr:approve:42', [CAPO]))
+    expect(job.reason).toBeUndefined()
+    expect(refusal(check)).toMatch(/needs a note/)
+  })
+
+  it('a note-required approve with a note passes the check', async () => {
+    current = target({ noteRequired: true })
+    expect((await checkReview({ action: 'approve', completionId: 42, reviewerId: REVIEWER, roles: [CAPO], reason: 'invited @friend' }, review)).ok).toBe(true)
+  })
+
   it('Reject opens the modal with no I/O at all, even for a non-reviewer', async () => {
     review.enabled = vi.fn(async () => true)
     const res = await handleInteraction(click('mr:reject:42', [RANDOM]), deps())
@@ -195,7 +217,7 @@ describe('deferred check: refusals', () => {
 
   it('a card already decided is "already handled by X" and refreshes the card', async () => {
     current = target({ status: 'APPROVED', reviewedBy: '100000000000000077', reviewedAt: new Date(1_800_000_000_000) })
-    const { check } = await deferred(click('mr:approve:42', [DPR]))
+    const { check } = await deferred(click('mr:release:42', [DPR]))
     expect(refusal(check)).toMatch(/Already handled/)
     expect(refusal(check)).toMatch(/already approved by <@100000000000000077>/)
     expect(refresh).toHaveBeenCalledWith(42, { channelId: CARD.channel_id, messageId: CARD.id })

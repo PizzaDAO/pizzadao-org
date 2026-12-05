@@ -36,7 +36,7 @@ export interface ReviewDecisionDeps {
   announce?: (discordId: string, levelsPaid: number[]) => Promise<unknown>
   invalidate?: (discordId: string) => void
   /** The reviewer checks (flag, roles, own submission, still PENDING); a refusal is sent as a follow-up and nothing is decided. */
-  precheck?: (job: ReviewDecisionJob) => Promise<{ headline: string; detail?: string } | null>
+  precheck: (job: ReviewDecisionJob) => Promise<{ headline: string; detail?: string } | null>
   /** Ephemeral follow-up to the reviewer. */
   followup: (applicationId: string, token: string, embed: Embed) => Promise<void>
 }
@@ -47,7 +47,7 @@ export async function runReviewDecision(job: ReviewDecisionJob, deps: ReviewDeci
   const tell = (embed: Embed) =>
     deps.followup(job.applicationId, job.token, embed).catch((err) => console.error('[mission review] follow-up failed:', err))
   try {
-    const refusal = await deps.precheck?.(job)
+    const refusal = await deps.precheck(job)
     if (refusal) {
       await tell(makeEmbed('error', refusal.headline, refusal.detail))
       return 'refused'

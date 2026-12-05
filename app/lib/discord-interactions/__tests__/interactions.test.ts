@@ -671,6 +671,14 @@ describe('POST /api/discord/interactions', () => {
       expect(approveMission).not.toHaveBeenCalled()
     })
 
+    it('Approve whose lookup fails on a note-required mission defers; the job refuses and approveMission is not called', async () => {
+      const row = { discordId: OTHER_ID, level: 3, status: 'PENDING', holdReason: null, reviewedBy: null, reviewedAt: null, noteRequired: true }
+      getCompletionForReview.mockReset().mockRejectedValueOnce(new Error('cold db')).mockResolvedValue(row)
+      expect(await (await post(button('mr:approve:42'))).json()).toEqual({ type: 6 })
+      expect(await runDeferred()).toMatch(/needs a note/)
+      expect(approveMission).not.toHaveBeenCalled()
+    })
+
     it('with MISSION_REVIEW_CARDS_ENABLED off the deferred job only answers "turned off"', async () => {
       delete process.env.MISSION_REVIEW_CARDS_ENABLED
       expect(await (await post(button('mr:release:42'))).json()).toEqual({ type: 6 })

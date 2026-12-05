@@ -24,6 +24,7 @@ function makeDeps(over: Partial<ReviewDecisionDeps> = {}) {
     syncCard: vi.fn(async () => 'edited'),
     announce: vi.fn(async () => undefined),
     invalidate: vi.fn(),
+    precheck: vi.fn(async () => null),
     followup: vi.fn(async () => undefined),
     ...over,
   }
@@ -38,6 +39,18 @@ describe('runReviewDecision', () => {
     expect(d.approve).not.toHaveBeenCalled()
     expect(d.syncCard).not.toHaveBeenCalled()
     expect(d.followup).toHaveBeenCalledWith('app-1', 'tok-1', expect.objectContaining({ description: expect.stringContaining("can't review Level 8") }))
+  })
+
+  it('a precheck that throws posts the error follow-up and decides nothing', async () => {
+    const d = makeDeps({
+      precheck: vi.fn(async () => {
+        throw new Error('db down')
+      }),
+    })
+    expect(await runReviewDecision(job(), d)).toBe('error')
+    expect(d.approve).not.toHaveBeenCalled()
+    expect(d.reject).not.toHaveBeenCalled()
+    expect(d.followup).toHaveBeenCalledWith('app-1', 'tok-1', expect.objectContaining({ description: expect.stringContaining('Nothing was changed') }))
   })
 
   it('a passing precheck still rejects with the reason', async () => {

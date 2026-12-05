@@ -107,7 +107,7 @@ export interface ReviewRefusal {
  * gives 3 s). Returns the target, or the refusal to send as an ephemeral follow-up.
  */
 export async function checkReview(
-  job: Pick<ReviewDecisionJob, 'completionId' | 'reviewerId' | 'roles' | 'card'>,
+  job: Pick<ReviewDecisionJob, 'action' | 'completionId' | 'reviewerId' | 'roles' | 'reason' | 'card'>,
   deps: Pick<MissionReviewDeps, 'enabled' | 'target' | 'canReview' | 'dprOnlyMinLevel' | 'refresh' | 'appUrl'>,
 ): Promise<{ ok: true; target: ReviewTarget } | ({ ok: false } & ReviewRefusal)> {
   if (!(await deps.enabled())) {
@@ -126,7 +126,26 @@ export async function checkReview(
     deps.refresh?.(job.completionId, job.card)
     return { ok: false, headline: 'Already handled.', detail: handledText(target) }
   }
+  // Fail closed: the Approve button's lookup may have timed out and deferred a plain approve.
+  if (job.action === 'approve' && target.noteRequired && (job.reason?.trim().length ?? 0) < REJECT_REASON_MIN) {
+    return { ok: false, headline: 'This mission needs a note.', detail: 'Press Approve again.' }
+  }
   return { ok: true, target }
+}
+
+const LOOKUP_TIMEOUT_MS = 1500
+
+/** The target, or null if it is missing, throws or takes longer than the timeout. */
+async function lookup(deps: MissionReviewDeps, completionId: number): Promise<ReviewTarget | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), LOOKUP_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([deps.target(completionId).catch(() => null), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function job(i: Interaction, userId: string, completionId: number, action: ReviewDecisionJob['action'], reason?: string): ReviewDecisionJob | null {
@@ -172,9 +191,13 @@ export async function handleReviewButton(i: Interaction, userId: string, deps: M
   }
 
   // The one lookup left here: a note-required mission turns Approve into a modal.
-  // If it fails or finds nothing, defer and let the job report the refusal.
-  const noteRequired = action === 'approve' ? (await deps.target(completionId).catch(() => null))?.noteRequired : false
-  if (noteRequired) {
+  // If it fails, times out or finds nothing, defer; the job re-checks (incl. noteRequired).
+  const looked = action === 'approve' ? await lookup(deps, completionId) : null
+  if (looked && looked.status !== 'PENDING') {
+    deps.refresh?.(completionId, cardOf(i))
+    return refuse('Already handled.', handledText(looked))
+  }
+  if (looked?.noteRequired) {
     return {
       type: ResponseType.MODAL,
       data: {

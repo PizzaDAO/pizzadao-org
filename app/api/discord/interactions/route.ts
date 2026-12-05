@@ -411,7 +411,7 @@ const reminders: ReminderInteractionDeps = {
   },
 };
 
-function deps(guildId: string | undefined, settings: Settings): HandlerDeps {
+function deps(guildId: string | undefined, settings: Settings | undefined): HandlerDeps {
   // One member lookup per request, shared by the name and PFP deps.
   const memo = new Map<string, ReturnType<typeof memberNamesByDiscordId>>()
   const lookupMember = async (id: string) => {
@@ -495,7 +495,11 @@ export async function POST(req: Request) {
   }
 
   try {
-    const res = await handleInteraction(interaction, deps(process.env.DISCORD_GUILD_ID?.trim(), await loadSettings()));
+    // Review-card buttons and modals (mr:) answer within Discord's 3 s: they never use settings here
+    // (only the admin grant cap does), so skip the DB read on their critical path.
+    const customId = interaction.data?.custom_id ?? "";
+    const settings = customId.startsWith("mr:") ? undefined : await loadSettings();
+    const res = await handleInteraction(interaction, deps(process.env.DISCORD_GUILD_ID?.trim(), settings));
     return NextResponse.json(res);
   } catch (err) {
     console.error("[discord/interactions] handler failed:", err);
