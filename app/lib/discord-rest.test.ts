@@ -226,6 +226,21 @@ describe("discordScheduledEventRequest list form", () => {
     expect(sleep).toHaveBeenNthCalledWith(1, 1250);
   });
 
+  it("finishes three attempts across two 10 s waits without a deadline error", async () => {
+    vi.useFakeTimers();
+    try {
+      const limited = () => res(429, JSON.stringify({ retry_after: 10 }), { "content-type": "application/json" });
+      const fetchImpl = vi.fn().mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited()).mockResolvedValueOnce(res(200, JSON.stringify([{ id: "e1" }])));
+      const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+      const p = discordScheduledEventRequest(req, { fetchImpl, sleep, maxAttempts: 3 });
+      await vi.advanceTimersByTimeAsync(21_000);
+      expect(await p).toEqual([{ id: "e1" }]);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clears the memo after a successful PATCH so the next list refetches", async () => {
     const fetchImpl = vi.fn(async (_u: unknown, init?: RequestInit) =>
       init?.method === "PATCH" ? res(200, JSON.stringify({ id: "e1" })) : res(200, JSON.stringify([{ id: "e1" }])),

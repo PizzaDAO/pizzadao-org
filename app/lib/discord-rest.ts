@@ -349,7 +349,10 @@ export async function listGuildScheduledEvents(o: ListScheduledEventsOptions): P
     listCache.set(o.guildId, entry);
     pending = entry.pending;
   }
-  const budgetMs = (o.timeoutMs ?? 8000) + ((o.maxWaitMs ?? LIST_MAX_WAIT_MS) > 0 ? Math.min(o.maxWaitMs ?? LIST_MAX_WAIT_MS, LIST_MAX_WAIT_MS) + 250 : 0);
+  // Every attempt may take the timeout, and every retry may first wait out its 429.
+  const attempts = (o.maxWaitMs ?? LIST_MAX_WAIT_MS) > 0 ? (o.maxAttempts ?? 2) : 1; // never waiting means no retry
+  const waitMs = Math.min(o.maxWaitMs ?? LIST_MAX_WAIT_MS, LIST_MAX_WAIT_MS);
+  const budgetMs = attempts * (o.timeoutMs ?? 8000) + (waitMs > 0 ? (attempts - 1) * (waitMs + 250) : 0);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
