@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/app/lib/db')
 vi.mock('next/server', () => ({ after: (fn: () => unknown) => void fn() }))
@@ -49,6 +49,8 @@ let rows: Array<ReturnType<typeof proposal>> = []
 let callRow = call()
 
 beforeEach(() => {
+  // Pin the clock to the fixtures' week: proposals expire after maxDays against the real clock otherwise.
+  vi.useFakeTimers({ now: new Date('2026-11-18T12:00:00Z'), toFake: ['Date'] })
   vi.clearAllMocks()
   rows = [proposal()]
   callRow = call()
@@ -79,6 +81,10 @@ beforeEach(() => {
 })
 
 const noSummary = { summary: async () => 'posted' as const }
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('autoApplyForRecording', () => {
   it('off: applies nothing and marks nothing (unchanged behaviour)', async () => {
