@@ -9,6 +9,7 @@ const job = (over: Partial<ReviewDecisionJob> = {}): ReviewDecisionJob => ({
   action: 'approve',
   completionId: 42,
   reviewerId: '100000000000000001',
+  roles: ['815269418305191946'],
   applicationId: 'app-1',
   token: 'tok-1',
   card: CARD,
@@ -30,6 +31,21 @@ function makeDeps(over: Partial<ReviewDecisionDeps> = {}) {
 }
 
 describe('runReviewDecision', () => {
+  it('a precheck refusal posts an ephemeral follow-up and decides nothing', async () => {
+    const d = makeDeps({ precheck: vi.fn(async () => ({ headline: "You can't review Level 8 missions.", detail: 'Only Dread Pizza Roberts.' })) })
+    expect(await runReviewDecision(job({ action: 'reject', reason: 'nope nope' }), d)).toBe('refused')
+    expect(d.reject).not.toHaveBeenCalled()
+    expect(d.approve).not.toHaveBeenCalled()
+    expect(d.syncCard).not.toHaveBeenCalled()
+    expect(d.followup).toHaveBeenCalledWith('app-1', 'tok-1', expect.objectContaining({ description: expect.stringContaining("can't review Level 8") }))
+  })
+
+  it('a passing precheck still rejects with the reason', async () => {
+    const d = makeDeps({ precheck: vi.fn(async () => null) })
+    expect(await runReviewDecision(job({ action: 'reject', reason: ' blurry ' }), d)).toBe('rejected')
+    expect(d.reject).toHaveBeenCalledWith('100000000000000001', 42, 'blurry')
+  })
+
   it('approve: the web panel function, then the card edit, cache invalidation and level-up announcement', async () => {
     const d = makeDeps({ approve: vi.fn(async () => ({ discordId: 'member-1', levelsPaid: [3] })) })
     expect(await runReviewDecision(job(), d)).toBe('approved')

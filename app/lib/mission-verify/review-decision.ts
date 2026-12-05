@@ -2,10 +2,12 @@
  * The deferred half of a review-card Approve button (mr:approve, or mr:release
  * on an auto-verified hold) or of the
  * Reject modal. The interaction handler has already checked the reviewer
- * (canReviewMission with the interaction's member.roles, not their own
- * submission, still PENDING) and answered Discord within 3 s with a deferred
- * update (type 6); this runs afterwards (route: after()):
+ * answered Discord within 3 s with a deferred update (type 6) without any DB
+ * read; this runs afterwards (route: after()):
  *
+ *   0. the reviewer checks (deps.precheck: canReviewMission with the job's
+ *      member roles, not their own submission, still PENDING), refused with an
+ *      ephemeral follow-up;
  *   1. the same server functions as the web panel: approveMission (which also
  *      releases holds, settles levels in order and pays exactly once) or
  *      rejectMission, both writing the MissionReviewEvent with via "discord";
@@ -33,16 +35,23 @@ export interface ReviewDecisionDeps {
   syncCard: (completionId: number, card?: CardRef) => Promise<unknown>
   announce?: (discordId: string, levelsPaid: number[]) => Promise<unknown>
   invalidate?: (discordId: string) => void
+  /** The reviewer checks (flag, roles, own submission, still PENDING); a refusal is sent as a follow-up and nothing is decided. */
+  precheck?: (job: ReviewDecisionJob) => Promise<{ headline: string; detail?: string } | null>
   /** Ephemeral follow-up to the reviewer. */
   followup: (applicationId: string, token: string, embed: Embed) => Promise<void>
 }
 
-export type DecisionOutcome = 'approved' | 'rejected' | 'already_handled' | 'error'
+export type DecisionOutcome = 'approved' | 'rejected' | 'already_handled' | 'refused' | 'error'
 
 export async function runReviewDecision(job: ReviewDecisionJob, deps: ReviewDecisionDeps): Promise<DecisionOutcome> {
   const tell = (embed: Embed) =>
     deps.followup(job.applicationId, job.token, embed).catch((err) => console.error('[mission review] follow-up failed:', err))
   try {
+    const refusal = await deps.precheck?.(job)
+    if (refusal) {
+      await tell(makeEmbed('error', refusal.headline, refusal.detail))
+      return 'refused'
+    }
     let discordId: string
     let levelsPaid: number[] = []
     if (job.action === 'reject') {

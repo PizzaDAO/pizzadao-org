@@ -90,7 +90,7 @@ import { canReviewMission, dprOnlyMinLevel } from "@/app/lib/mission-review-acce
 import { invalidateProgressCache } from "@/app/lib/mission-cache";
 import { reviewCardsEnabled, syncReviewCard } from "@/app/lib/mission-verify/review-cards";
 import { postEphemeralFollowup, runReviewDecision, type ReviewDecisionJob } from "@/app/lib/mission-verify/review-decision";
-import type { MissionReviewDeps } from "@/app/lib/discord-interactions/mission-review";
+import { checkReview, type MissionReviewDeps } from "@/app/lib/discord-interactions/mission-review";
 import type { FollowUpInteractionDeps } from "@/app/lib/discord-interactions/followups";
 import { applyMemberAction, setDoneUrl } from "@/app/lib/followups/actions";
 import { linkOffered } from "@/app/lib/followups/done-url";
@@ -344,6 +344,10 @@ function decideReview(job: ReviewDecisionJob) {
     await runReviewDecision(job, {
       approve: (reviewerId, id, note) => approveMission(reviewerId, id, note, "discord"),
       reject: (reviewerId, id, reason) => rejectMission(reviewerId, id, reason, "discord"),
+      precheck: async (j) => {
+        const c = await checkReview(j, missionReview);
+        return c.ok ? null : { headline: c.headline, detail: c.detail };
+      },
       handledBy: getCompletionForReview,
       syncCard: (id, card) => syncReviewCard(id, undefined, card),
       announce: (discordId, levelsPaid) => announceMissionResults({ discordId, trigger: "review", approvedTitles: [], levelsPaid }),

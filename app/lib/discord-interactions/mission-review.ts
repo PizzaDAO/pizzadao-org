@@ -2,17 +2,21 @@
  * Review-card buttons and the Reject modal (plans/mission-verification.md
  * §5.2). Pure apart from the injected deps, like the rest of handle.ts.
  *
- *   mr:approve:<id> / mr:release:<id>   check, then a deferred update (type 6);
- *                                       the decision runs in after() (deps.decide)
- *   mr:reject:<id>                      check, then open a modal asking for a reason
- *   mr:reject-modal:<id> (modal submit) check again, then a deferred update and
- *                                       the rejection in after()
+ *   mr:approve:<id> / mr:release:<id>   a deferred update (type 6) at once; the checks
+ *                                       and the decision run in after() (deps.decide)
+ *   mr:reject:<id>                      open a modal asking for a reason (no I/O)
+ *   mr:reject-modal:<id> (modal submit) a deferred update at once; checks and
+ *                                       rejection in after()
  *
- * Every path checks, in order: the feature flag (missions.reviewCardsEnabled),
+ * Discord allows 3 s to answer, so the interaction response never waits on the
+ * DB or settings (a cold start once tripped "Something went wrong" on a
+ * decision that was saved). The one exception is Approve, which reads the
+ * target to see whether the mission needs a note (then it opens that modal).
+ * The deferred job (checkReview) checks, in order: the feature flag (missions.reviewCardsEnabled),
  * that the completion exists, canReviewMission(member.roles, level) (L1–L7:
  * Leonardo, Dread Pizza Roberts, Pizza Capo, Pepperoni Mafia; L8: Dread Pizza
  * Roberts only), not your own submission, and still PENDING. Refusals are
- * ephemeral. The final race (two reviewers at once) is settled by the
+ * ephemeral follow-ups. The final race (two reviewers at once) is settled by the
  * conditional update in approveMission / rejectMission (./mission-verify/review-decision.ts).
  */
 import type { MissionHold } from '@prisma/client'
@@ -38,6 +42,8 @@ export interface ReviewDecisionJob {
   reviewerId: string
   /** Reject: the modal's reason. Approve (a note-required mission): the reviewer's note. */
   reason?: string
+  /** The reviewer's guild roles at click time, for the deferred canReview check. */
+  roles: string[]
   applicationId: string
   token: string
   /** The card message the interaction came from. */
@@ -89,36 +95,43 @@ function cardOf(i: Interaction): CardRef | undefined {
   return messageId && channelId ? { channelId, messageId } : undefined
 }
 
-/** The shared checks. Returns the target, or the refusal to send. */
-async function check(
-  i: Interaction,
-  userId: string,
-  completionId: number,
-  deps: MissionReviewDeps,
-  refuse: Refuse,
-): Promise<{ ok: true; target: ReviewTarget } | { ok: false; res: InteractionResponse }> {
+/** A refusal, as the text of an ephemeral error embed. */
+export interface ReviewRefusal {
+  headline: string
+  detail?: string
+}
+
+/**
+ * The shared checks, run in the deferred job (the interaction was already
+ * answered with a type 6, because they hit the DB and settings and Discord
+ * gives 3 s). Returns the target, or the refusal to send as an ephemeral follow-up.
+ */
+export async function checkReview(
+  job: Pick<ReviewDecisionJob, 'completionId' | 'reviewerId' | 'roles' | 'card'>,
+  deps: Pick<MissionReviewDeps, 'enabled' | 'target' | 'canReview' | 'dprOnlyMinLevel' | 'refresh' | 'appUrl'>,
+): Promise<{ ok: true; target: ReviewTarget } | ({ ok: false } & ReviewRefusal)> {
   if (!(await deps.enabled())) {
     const where = deps.appUrl ? ` Review at [${deps.appUrl.replace(/^https?:\/\//, '')}/missions](<${deps.appUrl}/missions>).` : ''
-    return { ok: false, res: refuse('Discord mission review is turned off.', where.trim() || undefined) }
+    return { ok: false, headline: 'Discord mission review is turned off.', detail: where.trim() || undefined }
   }
-  const target = await deps.target(completionId)
-  if (!target) return { ok: false, res: refuse('That submission no longer exists.') }
-  if (!(await deps.canReview(i.member?.roles ?? [], target.level))) {
+  const target = await deps.target(job.completionId)
+  if (!target) return { ok: false, headline: 'That submission no longer exists.' }
+  if (!(await deps.canReview(job.roles, target.level))) {
     const dprFrom = await (deps.dprOnlyMinLevel?.() ?? Promise.resolve(DEFAULT_DPR_ONLY_LEVEL))
     const who = target.level >= dprFrom ? dprOnlyText(dprFrom) : 'Mission reviewers are Leonardo, Dread Pizza Roberts, Pizza Capo and Pepperoni Mafia.'
-    return { ok: false, res: refuse(`You can't review Level ${target.level} missions.`, who) }
+    return { ok: false, headline: `You can't review Level ${target.level} missions.`, detail: who }
   }
-  if (target.discordId === userId) return { ok: false, res: refuse("You can't review your own submission.") }
+  if (target.discordId === job.reviewerId) return { ok: false, headline: "You can't review your own submission." }
   if (target.status !== 'PENDING') {
-    deps.refresh?.(completionId, cardOf(i))
-    return { ok: false, res: refuse('Already handled.', handledText(target)) }
+    deps.refresh?.(job.completionId, job.card)
+    return { ok: false, headline: 'Already handled.', detail: handledText(target) }
   }
   return { ok: true, target }
 }
 
 function job(i: Interaction, userId: string, completionId: number, action: ReviewDecisionJob['action'], reason?: string): ReviewDecisionJob | null {
   if (!i.application_id || !i.token) return null
-  return { action, completionId, reviewerId: userId, reason, applicationId: i.application_id, token: i.token, card: cardOf(i) }
+  return { action, completionId, reviewerId: userId, roles: i.member?.roles ?? [], reason, applicationId: i.application_id, token: i.token, card: cardOf(i) }
 }
 
 /** A click on a review card button. */
@@ -127,9 +140,10 @@ export async function handleReviewButton(i: Interaction, userId: string, deps: M
   if (!m) return refuse('Unknown button.')
   const action = m[1] as ReviewDecisionJob['action']
   const completionId = Number(m[2])
-  const c = await check(i, userId, completionId, deps, refuse)
-  if (!c.ok) return c.res
 
+  // Discord gives 3 s to answer, so no DB or settings read before a type 6/9
+  // response; the checks run in the deferred job (checkReview). Reject opens its
+  // modal at once (a non-reviewer is refused privately on submit).
   if (action === 'reject') {
     return {
       type: ResponseType.MODAL,
@@ -157,7 +171,10 @@ export async function handleReviewButton(i: Interaction, userId: string, deps: M
     }
   }
 
-  if (action === 'approve' && c.target.noteRequired) {
+  // The one lookup left here: a note-required mission turns Approve into a modal.
+  // If it fails or finds nothing, defer and let the job report the refusal.
+  const noteRequired = action === 'approve' ? (await deps.target(completionId).catch(() => null))?.noteRequired : false
+  if (noteRequired) {
     return {
       type: ResponseType.MODAL,
       data: {
@@ -198,8 +215,6 @@ export async function handleReviewModal(i: Interaction, userId: string, deps: Mi
     const completionId = Number(a[1])
     const note = modalValue(i, APPROVE_NOTE_INPUT).trim()
     if (note.length < REJECT_REASON_MIN) return refuse(`Write a note of at least ${REJECT_REASON_MIN} characters.`)
-    const c = await check(i, userId, completionId, deps, refuse)
-    if (!c.ok) return c.res
     const j = job(i, userId, completionId, 'approve', note.slice(0, REJECT_REASON_MAX))
     if (!j) return refuse('Could not record that. Please try again.')
     deps.decide(j)
@@ -210,8 +225,6 @@ export async function handleReviewModal(i: Interaction, userId: string, deps: Mi
   const completionId = Number(m[1])
   const reason = modalValue(i, REJECT_REASON_INPUT).trim()
   if (reason.length < REJECT_REASON_MIN) return refuse(`Give a reason of at least ${REJECT_REASON_MIN} characters.`)
-  const c = await check(i, userId, completionId, deps, refuse)
-  if (!c.ok) return c.res
   const j = job(i, userId, completionId, 'reject', reason.slice(0, REJECT_REASON_MAX))
   if (!j) return refuse('Could not record that. Please try again.')
   deps.decide(j)
