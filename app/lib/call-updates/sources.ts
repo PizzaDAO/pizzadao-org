@@ -7,6 +7,7 @@ import { prisma } from '@/app/lib/db'
 import { getCrewMappings, fetchOpenCrewTasksForCrew } from '@/app/lib/crew-mappings'
 import { loadPostFilter } from '@/app/lib/calls/post-filters'
 import { DISCORD_ONLY, importedAllowed } from '@/app/lib/calls/imported'
+import { listGuildScheduledEvents, ScheduledEventsListError } from '@/app/lib/discord-rest'
 import { DEFAULT_CALL_VOICE_CHANNEL_ID, fetchUpcomingEvents } from '@/app/lib/call-agenda/run'
 import { normalizeCrewId } from '@/app/lib/crew-id'
 import { resolveCrewForEvent } from '@/app/lib/calls/crew-map'
@@ -139,9 +140,13 @@ export async function upcomingGuildEvents(now: Date, o: { fetchImpl?: typeof fet
   const guild = env.DISCORD_GUILD_ID?.trim()
   if (!token || !guild) return []
   const callChannel = (await savedChannelId('discord.callVoiceChannelId')) || env.CALL_VOICE_CHANNEL_ID?.trim() || DEFAULT_CALL_VOICE_CHANNEL_ID
-  const res = await (o.fetchImpl ?? fetch)(`${API}/guilds/${guild}/scheduled-events`, { headers: { Authorization: `Bot ${token}` }, signal: AbortSignal.timeout(5000) })
-  if (!res.ok) return []
-  const raw = (await res.json()) as Array<{ name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
+  let raw: Array<{ name?: string; channel_id?: string | null; status?: number; scheduled_start_time?: string }>
+  try {
+    raw = await listGuildScheduledEvents({ guildId: guild, botToken: token, fetchImpl: o.fetchImpl, timeoutMs: 5000 })
+  } catch (err) {
+    if (err instanceof ScheduledEventsListError) return []
+    throw err
+  }
   const t0 = now.getTime()
   const out: Array<{ name: string; startsAt: Date }> = []
   for (const e of raw) {

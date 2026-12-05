@@ -5,6 +5,7 @@
 // not a Discord event and never appears here (the invite block covers it). RSVPizza events plug in
 // with phase 3.
 import type { EventItem } from "../sections";
+import { listGuildScheduledEvents } from "@/app/lib/discord-rest";
 
 export interface RawGuildEvent {
   id?: string;
@@ -46,12 +47,8 @@ export async function gatherEvents(
   const guild = env.DISCORD_GUILD_ID?.trim();
   if (!token || !guild) return [];
   try {
-    const res = await (o.fetchImpl ?? fetch)(`https://discord.com/api/v10/guilds/${guild}/scheduled-events`, {
-      headers: { Authorization: `Bot ${token}` },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return [];
-    return selectEvents((await res.json()) as RawGuildEvent[], from, windowDays, guild);
+    const raw = await listGuildScheduledEvents({ guildId: guild, botToken: token, fetchImpl: o.fetchImpl, timeoutMs: 5000 });
+    return selectEvents(raw as RawGuildEvent[], from, windowDays, guild);
   } catch {
     return [];
   }
