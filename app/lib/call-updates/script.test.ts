@@ -72,6 +72,17 @@ describe('speakable', () => {
   it('clips long text', () => {
     expect(speakable('a'.repeat(300), 50).length).toBe(50)
   })
+
+  it('cuts at a natural break, never mid-word and with no ellipsis', () => {
+    const checklist = 'Host checklist: remove the steps that are now automatic or dropped: apply the pizza collection, announce on Discord, and post the recap'
+    expect(speakable(checklist, 110)).toBe('Host checklist: remove the steps that are now automatic or dropped: apply the pizza collection')
+    expect(speakable('Metalhead posts the Community Call amplification on X once the stream is up (depends on the X API posting cost)', 110)).toBe(
+      'Metalhead posts the Community Call amplification on X once the stream is up',
+    )
+    expect(speakable('First sentence is here and long enough. Second one keeps going well past the limit', 60)).toBe('First sentence is here and long enough.')
+    expect(speakable('one two three four five six seven eight nine ten eleven twelve', 30)).toBe('one two three four five six')
+    expect(speakable('one two three four five six seven', 30)).not.toMatch(/…/)
+  })
 })
 
 describe('parseSections', () => {
@@ -125,6 +136,26 @@ describe('buildUpdatesScript', () => {
     expect(tight.sections.map((s) => s.key)).not.toContain('announcements')
     const none = await build({ maxSeconds: 1 })
     expect(none).toEqual({ kind: 'none', reason: 'empty' })
+  })
+
+  it('sheds announcement lines from the end before dropping the section', async () => {
+    const two = 'Bring a friend to the next call and share the invite link everywhere you can please.\nThe buddy system is live, so opt in on your dashboard to welcome a new pizza trainee.'
+    const both = await build({ announcements: two })
+    if (both.kind !== 'script') throw new Error('script expected')
+    const one = await build({ announcements: two, maxSeconds: both.estSeconds - 1 })
+    if (one.kind !== 'script') throw new Error('script expected')
+    expect(one.dropped).toEqual([])
+    expect(one.text).toContain('Bring a friend')
+    expect(one.text).not.toContain('buddy system')
+    // The shed line's chat link goes with it.
+    const linked = 'Bring a friend to the next call and share the invite link everywhere you can please.\nThe buddy system is live, so opt in on your dashboard to welcome a new pizza trainee | https://pizzadao.org/dashboard#buddy'
+    const full = await build({ announcements: linked })
+    if (full.kind !== 'script') throw new Error('script expected')
+    expect(JSON.stringify(full.sections)).toContain('dashboard#buddy')
+    const shed = await build({ announcements: linked, maxSeconds: full.estSeconds - 1 })
+    if (shed.kind !== 'script') throw new Error('script expected')
+    expect(shed.dropped).toEqual([])
+    expect(JSON.stringify(shed.sections)).not.toContain('dashboard#buddy')
   })
 
   it('drop order is announcements, events, priorities, task-changes, last-call', async () => {

@@ -115,6 +115,8 @@ export interface ScriptSection {
 /** Hosts an announcement's chat link may point to: our own domains (and their subdomains). */
 export const CHAT_LINK_HOSTS = ['pizzadao.org', 'rsv.pizza'] as const
 export const CHAT_POST_MAX_CHARS = 400
+/** Announcements are written by admins to be read as they are; the script's time budget still applies. */
+export const ANNOUNCEMENT_MAX_CHARS = 300
 
 /** Any link-like token (same shape speakable strips): the whole run of non-space characters. */
 const LINK_TOKEN_RE = /(?:https?:\/\/|www\.)\S+/gi
@@ -201,9 +203,31 @@ export function speakable(input: string | null | undefined, max = 160): string {
   s = s.replace(/\p{Extended_Pictographic}|\p{Regional_Indicator}|[\u200d\ufe0f\u20e3]/gu, ' ')
   s = s.replace(/[*_~`|>#[\]<]/g, ' ')
   s = s.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
-  if (s.length > max) s = `${s.slice(0, max - 1).trimEnd()}…`
-  return s
+  return s.length > max ? clipSpoken(s, max) : s
 }
+
+/**
+ * Cuts over-long spoken text where a listener would hear a natural end: the last full sentence, else the
+ * last clause break (comma, colon, semicolon, dash or an opening bracket), else the last whole word. Never
+ * mid-word and no "…", which the voice would read out as a cut.
+ */
+function clipSpoken(s: string, max: number): string {
+  const head = s.slice(0, max + 1)
+  const lastAt = (re: RegExp) => {
+    let at = -1
+    for (const m of head.matchAll(re)) if (m.index! + m[0].length <= max + 1) at = m.index!
+    return at
+  }
+  const sentence = lastAt(/[.!?](?=\s)/g)
+  if (sentence >= max * 0.4) return head.slice(0, sentence + 1)
+  const clause = lastAt(/\s*(?:[,;:]\s|\s[-–—]\s|\s[([])/g)
+  if (clause >= max * 0.5) return head.slice(0, clause).trimEnd()
+  const word = head.lastIndexOf(' ')
+  return trimTrailing(word > 0 ? head.slice(0, word) : s.slice(0, max))
+}
+
+/** Drops trailing punctuation so a line can add its own ending (", with Enzo." rather than "start., with"). */
+export const trimTrailing = (s: string) => s.replace(/[\s.!?…,;:([{–—-]+$/, '')
 
 /** One phrase per line; over-long, command-like or empty lines are dropped; capped at the line limit. */
 export function parseLeadIns(raw: string): string[] {
@@ -294,7 +318,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
             : `From last call, ${plural(open.length, 'action item is', 'action items are')} still open.`,
         )
         for (const a of open.slice(0, MAX_LAST_CALL_ITEMS)) {
-          const text = say(a.text)
+          const text = trimTrailing(say(a.text))
           if (!text) continue
           const owner = a.owner && !redacted.has(norm(a.owner)) ? say(a.owner) : ''
           lines.push(`Still open: ${text}${owner ? `, with ${owner}` : ''}.`)
@@ -318,7 +342,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
         if (created.length) parts.push(`${plural(created.length, 'new task was', 'new tasks were')} added`)
         if (parts.length) {
           const lines = [`Since the last call, ${parts.join(' and ')}.`]
-          const names = done.slice(0, MAX_TASK_NAMES).map((l) => say(l)).filter(Boolean)
+          const names = done.slice(0, MAX_TASK_NAMES).map((l) => trimTrailing(say(l))).filter(Boolean)
           if (names.length) lines.push(`Completed: ${andJoin(names)}.`)
           sections.set('task-changes', lines)
         }
@@ -342,7 +366,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       const seen = new Set<string>()
       const lines: string[] = []
       for (const e of events) {
-        const name = say(e.name)
+        const name = trimTrailing(say(e.name))
         if (!name || blocked(e.name) || seen.has(norm(name))) continue
         seen.add(norm(name))
         lines.push(`Coming up: ${name}, ${(deps.dayLabel ?? defaultDayLabel)(e.startsAt, now)}.`)
@@ -351,16 +375,18 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       if (lines.length) sections.set('events', lines)
     }
 
-    // 5. Admin announcements.
+    // 5. Admin announcements. annPosts keeps one entry per spoken line, so a line shed for time takes its post along.
+    let annPosts: (string | null)[] = []
     if (wants('announcements') && settings.announcements.trim()) {
       const items = announcementLines(settings.announcements, crew, crews)
         .filter((l) => !blocked(l))
-        .map((l) => ({ spoken: say(l), chat: chatPostFor(l) }))
+        .map((l) => ({ spoken: speakable(l, ANNOUNCEMENT_MAX_CHARS), chat: chatPostFor(l) }))
         .filter((i) => i.spoken)
         .slice(0, MAX_ANNOUNCEMENTS)
-      const lines = items.map((i) => (/[.!?…]$/.test(i.spoken) ? i.spoken : `${i.spoken}.`))
+      const lines = items.map((i) => (/[.!?]$/.test(i.spoken) ? i.spoken : `${trimTrailing(i.spoken)}.`))
       if (lines.length) sections.set('announcements', lines)
-      const posts = items.map((i) => i.chat).filter((c): c is string => !!c)
+      annPosts = items.map((i) => i.chat)
+      const posts = annPosts.filter((c): c is string => !!c)
       if (posts.length) chatPosts.set('announcements', posts)
     }
 
@@ -427,7 +453,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     }
     const textOf = (s: ScriptSection[]) => s.map((x) => x.lines.join(' ')).join('\n\n')
 
-    // Fit the time budget: shed lead-ins first (last one first), then drop whole sections, lowest ranked first.
+    // Fit the time budget: shed lead-ins first (last one first), then trim long sections, then drop whole sections, lowest ranked first.
     let keys = [...order]
     const dropped: UpdateSectionKey[] = []
     const leadCount = (ks: UpdateSectionKey[]) => (compose(ks), usedLeadIns)
@@ -440,6 +466,16 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       const cc = sections.get('crew-calls')
       if (keys.includes('crew-calls') && cc && cc.length > 1 + CREW_CALLS_TRIM_TO) {
         cc.pop()
+        continue
+      }
+      // Announcements go first, but one line at a time from the end: the first ones listed stay longest.
+      const an = sections.get('announcements')
+      if (keys.includes('announcements') && an && an.length > 1) {
+        an.pop()
+        annPosts = annPosts.slice(0, an.length)
+        const posts = annPosts.filter((c): c is string => !!c)
+        if (posts.length) chatPosts.set('announcements', posts)
+        else chatPosts.delete('announcements')
         continue
       }
       const victim = DROP_ORDER.find((k) => keys.includes(k))!
