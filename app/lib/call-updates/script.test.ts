@@ -72,6 +72,17 @@ describe('speakable', () => {
   it('clips long text', () => {
     expect(speakable('a'.repeat(300), 50).length).toBe(50)
   })
+
+  it('cuts at a natural break, never mid-word and with no ellipsis', () => {
+    const checklist = 'Host checklist: remove the steps that are now automatic or dropped: apply the pizza collection, announce on Discord, and post the recap'
+    expect(speakable(checklist, 110)).toBe('Host checklist: remove the steps that are now automatic or dropped: apply the pizza collection')
+    expect(speakable('Metalhead posts the Community Call amplification on X once the stream is up (depends on the X API posting cost)', 110)).toBe(
+      'Metalhead posts the Community Call amplification on X once the stream is up',
+    )
+    expect(speakable('First sentence is here and long enough. Second one keeps going well past the limit', 60)).toBe('First sentence is here and long enough.')
+    expect(speakable('one two three four five six seven eight nine ten eleven twelve', 30)).toBe('one two three four five six')
+    expect(speakable('one two three four five six seven', 30)).not.toMatch(/…/)
+  })
 })
 
 describe('parseSections', () => {
