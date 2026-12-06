@@ -147,6 +147,15 @@ describe('buildUpdatesScript', () => {
     expect(one.dropped).toEqual([])
     expect(one.text).toContain('Bring a friend')
     expect(one.text).not.toContain('buddy system')
+    // The shed line's chat link goes with it.
+    const linked = 'Bring a friend to the next call and share the invite link everywhere you can please.\nThe buddy system is live, so opt in on your dashboard to welcome a new pizza trainee | https://pizzadao.org/dashboard#buddy'
+    const full = await build({ announcements: linked })
+    if (full.kind !== 'script') throw new Error('script expected')
+    expect(JSON.stringify(full.sections)).toContain('dashboard#buddy')
+    const shed = await build({ announcements: linked, maxSeconds: full.estSeconds - 1 })
+    if (shed.kind !== 'script') throw new Error('script expected')
+    expect(shed.dropped).toEqual([])
+    expect(JSON.stringify(shed.sections)).not.toContain('dashboard#buddy')
   })
 
   it('drop order is announcements, events, priorities, task-changes, last-call', async () => {

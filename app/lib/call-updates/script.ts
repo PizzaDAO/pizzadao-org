@@ -375,7 +375,8 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       if (lines.length) sections.set('events', lines)
     }
 
-    // 5. Admin announcements.
+    // 5. Admin announcements. annPosts keeps one entry per spoken line, so a line shed for time takes its post along.
+    let annPosts: (string | null)[] = []
     if (wants('announcements') && settings.announcements.trim()) {
       const items = announcementLines(settings.announcements, crew, crews)
         .filter((l) => !blocked(l))
@@ -384,7 +385,8 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
         .slice(0, MAX_ANNOUNCEMENTS)
       const lines = items.map((i) => (/[.!?]$/.test(i.spoken) ? i.spoken : `${trimTrailing(i.spoken)}.`))
       if (lines.length) sections.set('announcements', lines)
-      const posts = items.map((i) => i.chat).filter((c): c is string => !!c)
+      annPosts = items.map((i) => i.chat)
+      const posts = annPosts.filter((c): c is string => !!c)
       if (posts.length) chatPosts.set('announcements', posts)
     }
 
@@ -470,6 +472,10 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       const an = sections.get('announcements')
       if (keys.includes('announcements') && an && an.length > 1) {
         an.pop()
+        annPosts = annPosts.slice(0, an.length)
+        const posts = annPosts.filter((c): c is string => !!c)
+        if (posts.length) chatPosts.set('announcements', posts)
+        else chatPosts.delete('announcements')
         continue
       }
       const victim = DROP_ORDER.find((k) => keys.includes(k))!
