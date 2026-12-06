@@ -138,6 +138,17 @@ describe('buildUpdatesScript', () => {
     expect(none).toEqual({ kind: 'none', reason: 'empty' })
   })
 
+  it('sheds announcement lines from the end before dropping the section', async () => {
+    const two = 'Bring a friend to the next call and share the invite link everywhere you can please.\nThe buddy system is live, so opt in on your dashboard to welcome a new pizza trainee.'
+    const both = await build({ announcements: two })
+    if (both.kind !== 'script') throw new Error('script expected')
+    const one = await build({ announcements: two, maxSeconds: both.estSeconds - 1 })
+    if (one.kind !== 'script') throw new Error('script expected')
+    expect(one.dropped).toEqual([])
+    expect(one.text).toContain('Bring a friend')
+    expect(one.text).not.toContain('buddy system')
+  })
+
   it('drop order is announcements, events, priorities, task-changes, last-call', async () => {
     const ann = 'Short one.'
     let r = await build({ announcements: ann })

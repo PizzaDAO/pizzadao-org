@@ -80,7 +80,7 @@ export function crewCallLines(rows: WeekCall[], o: CrewCallOptions): string[] {
     const title = o.say(newest.title)
     let what = title && !mentionsBlockedTerm(newest.title, o.filter) ? title : ''
     if (!what) {
-      const first = recapBullets(newest.summary, newest.chapters, o.filter, { bullets: 1, actions: 0, chars: 110 })[0]
+      const first = recapBullets(newest.summary, newest.chapters, o.filter, { bullets: 1, actions: 0, chars: 400 })[0] // say() does the spoken clip, at a natural break
       what = first ? o.say(first) : ''
     }
     let text = `${label} met on ${weekday(newest.startedAt)}${what ? `: ${what.replace(/[.!?…]+$/, '')}` : ''}.`

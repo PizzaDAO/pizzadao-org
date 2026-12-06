@@ -451,7 +451,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     }
     const textOf = (s: ScriptSection[]) => s.map((x) => x.lines.join(' ')).join('\n\n')
 
-    // Fit the time budget: shed lead-ins first (last one first), then drop whole sections, lowest ranked first.
+    // Fit the time budget: shed lead-ins first (last one first), then trim long sections, then drop whole sections, lowest ranked first.
     let keys = [...order]
     const dropped: UpdateSectionKey[] = []
     const leadCount = (ks: UpdateSectionKey[]) => (compose(ks), usedLeadIns)
@@ -464,6 +464,12 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       const cc = sections.get('crew-calls')
       if (keys.includes('crew-calls') && cc && cc.length > 1 + CREW_CALLS_TRIM_TO) {
         cc.pop()
+        continue
+      }
+      // Announcements go first, but one line at a time from the end: the first ones listed stay longest.
+      const an = sections.get('announcements')
+      if (keys.includes('announcements') && an && an.length > 1) {
+        an.pop()
         continue
       }
       const victim = DROP_ORDER.find((k) => keys.includes(k))!
