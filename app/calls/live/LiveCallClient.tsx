@@ -17,7 +17,7 @@ import type { PollView, QuestionView } from "@/app/lib/calls/live-qa";
 const MAX_QUESTION = 280;
 
 type PublicResponse = { calls: PublicLive[]; pollSeconds: number };
-type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton" | "xAmplify" | "kitchenButton">>;
+type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton" | "xAmplify" | "kitchenButton" | "gppTimeline">>;
 
 interface State {
     signedIn: boolean;
@@ -199,7 +199,7 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
                 </section>
             ) : (
                 <>
-                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} xAmplify={live.xAmplify ?? null} kitchenButton={live.kitchenButton ?? false} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
+                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} xAmplify={live.xAmplify ?? null} kitchenButton={live.kitchenButton ?? false} gppTimeline={live.gppTimeline ?? null} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
                     {live.crew && <CrewSection crew={live.crew} />}
                     <PresentSection present={live.present ?? []} stoppedBy={live.stoppedBy ?? []} />
                     <ItemsSection items={items} locked={live.itemsLocked ?? null} />
@@ -255,8 +255,9 @@ function UpdatesPreviewPanel({ state, data }: { state: "idle" | "busy" | "error"
 }
 
 /** The Community Call run-of-show. Ticks are kept in this browser only (per call). */
-function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, xAmplify, kitchenButton, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; xAmplify: NonNullable<MemberCall["xAmplify"]> | null; kitchenButton: boolean; crewId: string | null; day: string }) {
+function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, xAmplify, kitchenButton, gppTimeline, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; xAmplify: NonNullable<MemberCall["xAmplify"]> | null; kitchenButton: boolean; gppTimeline: NonNullable<MemberCall["gppTimeline"]> | null; crewId: string | null; day: string }) {
     const t = useTranslations("callsPage.live");
+    const locale = useLocale();
     const [song, setSong] = useState<"idle" | "busy" | "ok" | "error">("idle");
     const playSong = async () => {
         setSong("busy");
@@ -435,6 +436,21 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
             )}
         </span>
     );
+    const gppStep = gppTimeline ? steps.findIndex((st) => /pizza party|\bgpp\b|timeline/i.test(st.step)) : -1;
+    const fmtDate = (iso: string, long: boolean) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale, { year: "numeric", month: long ? "long" : "short", day: "numeric", timeZone: "UTC" });
+    const gppControl = gppTimeline ? (
+        <span className="mt-2 block text-sm text-foreground/70">
+            {gppTimeline.daysLeft !== null && gppTimeline.partyDate && <span className="block font-semibold">{t("gppDaysLeft", { days: gppTimeline.daysLeft, date: fmtDate(gppTimeline.partyDate, true) })}</span>}
+            {gppTimeline.current && <span className="block">{t("gppNow", { item: gppTimeline.current.item, crew: gppTimeline.current.crew || "-" })}</span>}
+            {gppTimeline.next && <span className="block">{t("gppNext", { item: gppTimeline.next.item, crew: gppTimeline.next.crew || "-", date: fmtDate(gppTimeline.next.date, false) })}</span>}
+            {gppTimeline.incompleteCount > 0 && <span className="block">{t("gppIncomplete", { count: gppTimeline.incompleteCount })}</span>}
+            {gppTimeline.sheetUrl && (
+                <a className="underline" href={gppTimeline.sheetUrl} target="_blank" rel="noopener noreferrer">
+                    {t("gppSheet")}
+                </a>
+            )}
+        </span>
+    ) : null;
     const xStep = xAmplify ? steps.findIndex((st) => /amplif|\bon x\b/i.test(st.step)) : -1;
     const xControl = xAmplify ? (
         <span className="mt-2 flex flex-wrap items-center gap-3">
@@ -478,6 +494,7 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
                         )}
                         {i === scheduleStep && <div className="pl-7">{scheduleControl}</div>}
                         {i === kitchenStep && <div className="pl-7">{kitchenControl}</div>}
+                        {i === gppStep && <div className="pl-7">{gppControl}</div>}
                         {i === xStep && <div className="pl-7">{xControl}</div>}
                         {i === songStep && <div className="pl-7">{songButton}</div>}
                     </li>

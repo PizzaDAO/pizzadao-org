@@ -111,6 +111,22 @@ export const CALL_AUTOMATION_SETTINGS = {
     onReadFailure: 'lastKnownGood',
     input: { type: 'channel', kind: 'text' },
   } as SettingDef<string>,
+  'calls.gppTimelineSheetId': text({
+    key: 'calls.gppTimelineSheetId',
+    label: 'Host checklist: Global Pizza Party timeline sheet',
+    help: 'Google Sheet id (public) of the Global Pizza Party timeline (columns Date, Item, Crew, Status). On the host checklist step about the pizza party / timeline, hosts see days left (from the Global Pizza Party date in the Handbook settings) and the stage the timeline says we should be at. Empty: no stage info.',
+    maxLength: 100,
+    default: '1MVz5Lrfh6X7m1vTQT7JuMScNeiQYuAoWGpwUPf5jgfA',
+    check: (v) => v === '' || /^[A-Za-z0-9_-]+$/.test(v),
+    checkMessage: 'Not a sheet id',
+  }),
+  'calls.gppTimelineTab': text({
+    key: 'calls.gppTimelineTab',
+    label: 'Host checklist: Global Pizza Party timeline tab',
+    help: 'Tab name in the timeline sheet.',
+    maxLength: 100,
+    default: '2027 GPP Timeline',
+  }),
   'calls.kitchenPostTemplate': text({
     key: 'calls.kitchenPostTemplate',
     label: 'Kitchen button: message',
