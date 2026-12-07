@@ -622,10 +622,11 @@ describe('hosts chat reminder that waits for the tweet', () => {
   })
   it('the default template reads cleanly with and without a tweet link and an event link', () => {
     const t = HOSTS_CHAT_TEMPLATE_DEFAULT
-    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: 'https://e/1' })).toBe('🍕 Community Call is live. Please repost and reply: ' + TWEET + ' Join: https://e/1')
-    expect(renderTemplate(t, { tweetLink: '', eventLink: 'https://e/1' })).toBe('🍕 Community Call is live. Join: https://e/1')
-    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: '' })).toBe('🍕 Community Call is live. Please repost and reply: ' + TWEET)
-    expect(renderTemplate(t, { tweetLink: '', eventLink: '' })).toBe('🍕 Community Call is live.')
+    const live = "🍕🤙 We're live! Our community call is starting now."
+    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: 'https://e/1' })).toBe(live + ' Join: https://e/1 Watch and repost on X: ' + TWEET)
+    expect(renderTemplate(t, { tweetLink: '', eventLink: 'https://e/1' })).toBe(live + ' Join: https://e/1')
+    expect(renderTemplate(t, { tweetLink: TWEET, eventLink: '' })).toBe(live + ' Watch and repost on X: ' + TWEET)
+    expect(renderTemplate(t, { tweetLink: '', eventLink: '' })).toBe(live)
   })
   it('tweetLinkOf accepts status and broadcast links', () => {
     expect(tweetLinkOf(TWEET)).toBe(TWEET)
