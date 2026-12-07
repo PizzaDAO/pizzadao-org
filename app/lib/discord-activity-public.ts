@@ -202,8 +202,37 @@ export interface PublicActivityRow {
   topChannels: unknown
 }
 
+/** The latest valid date, ignoring nulls and invalid dates. */
+export function latestOf(...dates: Array<Date | null | undefined>): Date | null {
+  let best: Date | null = null
+  for (const d of dates) {
+    if (!d || Number.isNaN(d.getTime())) continue
+    if (!best || d.getTime() > best.getTime()) best = d
+  }
+  return best
+}
+
+/**
+ * Non-message activity: the member's last attended call and last login (both are indexed by discordId, one
+ * aggregate each). Message counting alone left a weekly call attendee showing "last active" months ago.
+ * A failure of either read falls back to null so it never hides the block.
+ */
+async function findOtherActivity(discordId: string): Promise<Date[]> {
+  const db = realPrisma as unknown as {
+    callAttendance: { aggregate(args: unknown): Promise<{ _max: { callDate: Date | null } }> }
+    magicLoginToken: { aggregate(args: unknown): Promise<{ _max: { usedAt: Date | null } }> }
+  }
+  const [call, login] = await Promise.all([
+    db.callAttendance.aggregate({ where: { discordId }, _max: { callDate: true } }).then((r) => r._max.callDate, () => null),
+    db.magicLoginToken.aggregate({ where: { discordId, usedAt: { not: null } }, _max: { usedAt: true } }).then((r) => r._max.usedAt, () => null),
+  ])
+  const now = Date.now()
+  // Never later than now (a call date can sit a day boundary ahead of the clock).
+  return [call, login].filter((d): d is Date => !!d).map((d) => (d.getTime() > now ? new Date(now) : d))
+}
+
 /** Pure: the public shape of a row. `publicNames` null means channel names cannot be vetted: none shown. */
-export function toPublicActivity(row: PublicActivityRow, publicNames: PublicChannels | null): PublicDiscordActivity {
+export function toPublicActivity(row: PublicActivityRow, publicNames: PublicChannels | null, otherActivity: Array<Date | null | undefined> = []): PublicDiscordActivity {
   const topChannels: string[] = []
   if (publicNames) {
     for (const c of readTopChannels(row.topChannels)) {
@@ -215,7 +244,7 @@ export function toPublicActivity(row: PublicActivityRow, publicNames: PublicChan
   return {
     messages: Math.max(0, Math.round(row.totalMessages)),
     since: monthPrecisionIso(row.firstSeen),
-    lastActive: monthPrecisionIso(row.lastSeen),
+    lastActive: monthPrecisionIso(latestOf(row.lastSeen, ...otherActivity)),
     activeMonths: Math.max(0, row.activeMonths),
     topChannels,
   }
@@ -225,6 +254,8 @@ export interface PublicActivityDeps {
   findRow?: (discordId: string) => Promise<PublicActivityRow | null>
   show?: () => Promise<boolean>
   channelNames?: () => Promise<PublicChannels | null>
+  /** Last attended call / last login dates for "last active" (default: indexed aggregates). */
+  otherActivity?: (discordId: string) => Promise<Array<Date | null | undefined>>
 }
 
 /** The member's public Discord activity, or null (switch off, no row, no messages, or any failure). Never throws. */
@@ -240,8 +271,11 @@ export async function getPublicDiscordActivity(discordId: string | null | undefi
           select: { totalMessages: true, firstSeen: true, lastSeen: true, activeMonths: true, topChannels: true },
         })))(discordId)
     if (!row || row.totalMessages <= 0) return null
-    const names = await (deps.channelNames ?? (() => getPublicChannelNames()))().catch(() => null)
-    return toPublicActivity(row, names)
+    const [names, other] = await Promise.all([
+      (deps.channelNames ?? (() => getPublicChannelNames()))().catch(() => null),
+      (deps.otherActivity ?? findOtherActivity)(discordId).catch(() => []),
+    ])
+    return toPublicActivity(row, names, other)
   } catch {
     return null
   }
