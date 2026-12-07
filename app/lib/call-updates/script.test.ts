@@ -364,3 +364,24 @@ describe('announcement chat links', () => {
     expect(ann.chatPosts).toEqual(['👉 Buddy system is back https://pizzadao.org/dashboard#buddy'])
   })
 })
+
+describe('buildUpdatesScript concurrency', () => {
+  it('starts the independent source fetches before any of them resolves', async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const track =
+      <T,>(v: T) =>
+      async () => {
+        maxInFlight = Math.max(maxInFlight, ++inFlight)
+        await new Promise((r) => setTimeout(r, 10))
+        inFlight--
+        return v
+      }
+    const out = await build(
+      { sections: ['last-call', 'priorities', 'events'] },
+      { lastCall: track(lastCall()), openTasks: track({ tasks: [], error: false }), upcomingEvents: track([{ name: 'Pizza Party', startsAt: new Date('2026-11-13T18:00:00Z') }]) },
+    )
+    expect(out.kind).toBe('script')
+    expect(maxInFlight).toBe(3)
+  })
+})

@@ -32,13 +32,18 @@ export const GET = withErrorHandling(async (request: Request) => {
   if (!parsed.success) return NextResponse.json({ error: 'invalid' }, { status: 400, headers: noStore })
   const crewId = normalizeCrewId(parsed.data.crew)
   if (!crewId) return NextResponse.json({ error: 'invalid' }, { status: 400, headers: noStore })
-  const settings = await loadSettings()
-  const admin = await isAdminDiscordId(session.discordId).catch(() => false)
-  if (!(await mayRun('script', { discordId: session.discordId, admin }, crewId, settings))) return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: noStore })
+  const [settings, admin] = await Promise.all([loadSettings(), isAdminDiscordId(session.discordId).catch(() => false)])
+  // The live-session lookup is independent of the permission check; its result is only used after the check passes.
+  const livePromise = parsed.data.session ? findLiveSessionById(settings, parsed.data.session).catch(() => null) : Promise.resolve(null)
+  const allowed = await mayRun('script', { discordId: session.discordId, admin }, crewId, settings).catch((e) => {
+    livePromise.catch(() => null)
+    throw e
+  })
+  if (!allowed) return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: noStore })
 
   // The same day rule as the pre-render and the live play: the scheduled event's start when the live call
   // belongs to an event, else the call's own start; with no live call, the given day (else today).
-  const live = parsed.data.session ? await findLiveSessionById(settings, parsed.data.session).catch(() => null) : null
+  const live = await livePromise
   const keyed = live ? await callStartFor(live.eventId, live.startedAt, scheduledStartFor) : new Date(`${validDay(parsed.data.day) ?? callDay(new Date())}T00:00:00Z`)
   const day = callDay(keyed)
   const script = await buildCrewScript(crewId, settings, undefined, { seed: scriptSeed(crewId, keyed) })
