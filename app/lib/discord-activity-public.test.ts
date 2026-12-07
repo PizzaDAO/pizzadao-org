@@ -114,7 +114,7 @@ describe("getPublicDiscordActivity", () => {
       }),
     ).toBeNull()
   })
-  it("lastActive is the latest of messages, last call and last login, month rounded", async () => {
+  it("lastActive is the latest of messages and last call attended, month rounded", async () => {
     const channelNames = async () => new Map([["general", "general"]])
     const base = { findRow: async () => row, show: async () => true, channelNames }
     const withOther = (d: Array<Date | null>) => getPublicDiscordActivity("1", { ...base, otherActivity: async () => d })

@@ -213,22 +213,18 @@ export function latestOf(...dates: Array<Date | null | undefined>): Date | null 
 }
 
 /**
- * Non-message activity: the member's last attended call and last login (both are indexed by discordId, one
- * aggregate each). Message counting alone left a weekly call attendee showing "last active" months ago.
- * A failure of either read falls back to null so it never hides the block.
+ * Non-message activity: the member's last attended call (indexed by discordId, one aggregate). Calls are already
+ * public via /api/attendance; logins are deliberately NOT used (that would newly publish a login month).
+ * Future-dated calls are ignored. A failure falls back to null so it never hides the block.
  */
 async function findOtherActivity(discordId: string): Promise<Date[]> {
   const db = realPrisma as unknown as {
     callAttendance: { aggregate(args: unknown): Promise<{ _max: { callDate: Date | null } }> }
-    magicLoginToken: { aggregate(args: unknown): Promise<{ _max: { usedAt: Date | null } }> }
   }
-  const [call, login] = await Promise.all([
-    db.callAttendance.aggregate({ where: { discordId }, _max: { callDate: true } }).then((r) => r._max.callDate, () => null),
-    db.magicLoginToken.aggregate({ where: { discordId, usedAt: { not: null } }, _max: { usedAt: true } }).then((r) => r._max.usedAt, () => null),
-  ])
-  const now = Date.now()
-  // Never later than now (a call date can sit a day boundary ahead of the clock).
-  return [call, login].filter((d): d is Date => !!d).map((d) => (d.getTime() > now ? new Date(now) : d))
+  const call = await db.callAttendance
+    .aggregate({ where: { discordId, callDate: { lte: new Date() } }, _max: { callDate: true } })
+    .then((r) => r._max.callDate, () => null)
+  return call ? [call] : []
 }
 
 /** Pure: the public shape of a row. `publicNames` null means channel names cannot be vetted: none shown. */
@@ -254,7 +250,7 @@ export interface PublicActivityDeps {
   findRow?: (discordId: string) => Promise<PublicActivityRow | null>
   show?: () => Promise<boolean>
   channelNames?: () => Promise<PublicChannels | null>
-  /** Last attended call / last login dates for "last active" (default: indexed aggregates). */
+  /** Last attended call date for "last active" (default: indexed aggregates). */
   otherActivity?: (discordId: string) => Promise<Array<Date | null | undefined>>
 }
 
