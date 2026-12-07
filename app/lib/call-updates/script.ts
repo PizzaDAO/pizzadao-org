@@ -294,9 +294,28 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     const blocked = (s: string | null | undefined) => mentionsBlockedTerm(s ?? '', filter)
     const wants = (k: UpdateSectionKey) => settings.sections.includes(k)
 
+    // Start every independent fetch now so they overlap; each is awaited below in the original order, so
+    // the section order, text and the per-source fallbacks are unchanged.
+    const start = <T,>(f: () => Promise<T> | T, fallback: T): Promise<T> => Promise.resolve().then(f).catch(() => fallback)
     const needLast = wants('last-call') || wants('task-changes')
-    const last = needLast ? await deps.lastCall(crew.id).catch(() => null) : null
-    const newest = needLast && deps.newestCall ? await deps.newestCall(crew.id).catch(() => null) : null
+    const lastP = needLast ? start(() => deps.lastCall(crew.id), null as LastCallData | null) : Promise.resolve(null)
+    const newestP = needLast && deps.newestCall ? start(() => deps.newestCall!(crew.id), null as NewestCall | null) : Promise.resolve(null)
+    const taskChangesP = wants('task-changes')
+      ? Promise.all([lastP, newestP]).then(([l, n]) => {
+          const base = n?.startedAt ?? l?.startedAt
+          if (!base) return null
+          const since = new Date(Math.max(base.getTime(), now.getTime() - TASK_WINDOW_MAX_MS))
+          return start(() => deps.taskChanges(crew.id, since), null)
+        })
+      : Promise.resolve(null)
+    const openTasksP = wants('priorities') ? start(() => deps.openTasks(crew), { tasks: [] as CrewTaskDetail[], error: true }) : null
+    const eventsP = wants('events') ? start(() => deps.upcomingEvents(now), [] as Array<{ name: string; startsAt: Date }>) : null
+    const weeklyCrew = (settings.weeklyCrews ?? []).map(normalizeCrewId).includes(crew.id)
+    const weekCallsP = wants('crew-calls') && weeklyCrew && deps.weekCrewCalls ? start(() => deps.weekCrewCalls!(now), null) : null
+    const pendingP = wants('crew-calls') && weeklyCrew && settings.crewCallsPending && deps.weekPendingCalls ? start(() => deps.weekPendingCalls!(now, filter, crew.id), 0) : null
+    const scheduleP = wants('schedule') && weeklyCrew && deps.weekSchedule ? start(() => deps.weekSchedule!(now), null) : null
+    const last = await lastP
+    const newest = await newestP
     // A newer call that is not published yet (in review, or held) means the published one is NOT the last
     // call: say nothing about last call rather than read an older one as if it were new.
     const reviewPending = !!newest && newest.status !== 'PUBLISHED' && (!last || newest.startedAt.getTime() > last.startedAt.getTime())
@@ -332,8 +351,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     // nothing), at most 14 days back.
     const sinceBase = newest?.startedAt ?? last?.startedAt
     if (wants('task-changes') && sinceBase) {
-      const since = new Date(Math.max(sinceBase.getTime(), now.getTime() - TASK_WINDOW_MAX_MS))
-      const ch = await deps.taskChanges(crew.id, since).catch(() => null)
+      const ch = await taskChangesP
       if (ch) {
         const done = ch.done.filter((l) => !blocked(l))
         const created = ch.created.filter((l) => !blocked(l))
@@ -351,7 +369,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
 
     // 3. Top priorities and overdue tasks (the agenda ranking, urgent kinds only).
     if (wants('priorities')) {
-      const sheet = await deps.openTasks(crew).catch(() => ({ tasks: [] as CrewTaskDetail[], error: true }))
+      const sheet = await openTasksP!
       const tasks = sheet.tasks.filter((t) => !blocked(t.label))
       const bullets = buildAgendaBullets({ tasks, actionItems: [], now, limits: { bullets: MAX_PRIORITIES, tasks: MAX_PRIORITIES, followups: 0, chars } })
         .filter((b) => b.kind === 'overdue' || b.kind === 'priority')
@@ -362,7 +380,7 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
 
     // 4. Upcoming events.
     if (wants('events')) {
-      const events = await deps.upcomingEvents(now).catch(() => [])
+      const events = await eventsP!
       const seen = new Set<string>()
       const lines: string[] = []
       for (const e of events) {
@@ -391,20 +409,20 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
     }
 
     // 6. What the crews did in the past 7 days, and 7. this week's schedule: only on the listed crews' calls.
-    const weekly = (settings.weeklyCrews ?? []).map(normalizeCrewId).includes(crew.id)
+    const weekly = weeklyCrew
     if (wants('crew-calls') && weekly && deps.weekCrewCalls) {
-      const wk = await deps.weekCrewCalls(now).catch(() => null)
+      const wk = await weekCallsP
       if (wk) {
         const lines = crewCallLines(wk.rows, { filter, importedOk: wk.importedOk, ownCrewId: crew.id, now, counts: settings.crewCallsCounts === true, say })
         if (lines.length) {
-          const pendingN = settings.crewCallsPending && deps.weekPendingCalls ? await deps.weekPendingCalls(now, filter, crew.id).catch(() => 0) : 0
+          const pendingN = pendingP ? await pendingP : 0
           const pending = pendingLine(pendingN)
           sections.set('crew-calls', ["Here's what the crews did this week.", ...lines, ...(pending ? [pending] : [])])
         }
       }
     }
     if (wants('schedule') && weekly && deps.weekSchedule) {
-      const events = await deps.weekSchedule(now).catch(() => null)
+      const events = await scheduleP
       if (events) {
         const lines = scheduleSpoken(scheduleEntries(events, { filter, now, ownCrewId: crew.id }), { now, say, dayLabel: deps.dayLabel ?? defaultDayLabel })
         if (lines.length) sections.set('schedule', lines)
