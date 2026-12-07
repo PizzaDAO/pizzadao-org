@@ -449,6 +449,15 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
             <span className="text-sm text-foreground/60">{t("xHint")}</span>
         </span>
     ) : null;
+    // The treasury button sits on the treasury update step (step text only).
+    const treasuryStep = steps.findIndex((st) => /treasury/i.test(st.step));
+    const treasuryControl = (
+        <span className="mt-2 flex flex-wrap items-center gap-3">
+            <a className={pillInk} href="/treasury" target="_blank" rel="noopener noreferrer">
+                {t("openTreasury")}
+            </a>
+        </span>
+    );
     return (
         <section className={`${paperCard} min-w-0 p-5`} aria-labelledby="host-checklist-title">
             <h2 id="host-checklist-title" className="m-0 text-lg font-bold">{t("checklistTitle")}</h2>
@@ -479,6 +488,7 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
                         {i === scheduleStep && <div className="pl-7">{scheduleControl}</div>}
                         {i === kitchenStep && <div className="pl-7">{kitchenControl}</div>}
                         {i === xStep && <div className="pl-7">{xControl}</div>}
+                        {i === treasuryStep && <div className="pl-7">{treasuryControl}</div>}
                         {i === songStep && <div className="pl-7">{songButton}</div>}
                     </li>
                 ))}
