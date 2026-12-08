@@ -24,6 +24,7 @@ import { handleReviewButton, handleReviewModal, type MissionReviewDeps } from '.
 import { handleCallReviewButton, isCallReviewInteraction, type CallReviewDeps } from './call-review'
 import { handleSongVoteButton, isSongVoteInteraction, type SongVoteDeps } from './song-vote'
 import { handleTaskProposalButton, isTaskProposalInteraction, type ProposalReviewDeps } from './task-proposal-review'
+import { handleHackathonButton, handleHackathonCommand, handleHackathonModal, hackathonAutocomplete, isHackathonInteraction, type HackathonInteractionDeps } from './hackathon'
 import type { MemberCommandJob, MemberCommandName } from './member-commands'
 import { BOUNTY_SUBCOMMANDS, type BountyJob } from './bounty-command'
 import { TASK_SUBCOMMANDS, type TaskJob } from './task-command'
@@ -236,6 +237,11 @@ export interface HandlerDeps {
   followups?: FollowUpInteractionDeps
   /** Reminder DM Stop button (./reminders.ts, custom ids `rm:`). */
   reminders?: ReminderInteractionDeps
+  /**
+   * Hackathon team buttons (`hk:` ids), the Start-a-team form and /hackathon (./hackathon.ts). Every one is
+   * deferred at once (no I/O before the answer); the switches and rules are checked in the deferred job.
+   */
+  hackathon?: HackathonInteractionDeps
 }
 
 /** What the deferred /missions follow-up needs. */
@@ -435,6 +441,10 @@ export async function handleInteraction(i: Interaction, deps: HandlerDeps): Prom
         return await startLive(i, deps, out, value)
       }
       if (i.data?.custom_id === TRIVIA_SUGGEST_MODAL_ID) return await triviaSuggestSubmit(i, userId, deps, out)
+      if (isHackathonInteraction(i)) {
+        if (!deps.hackathon) return out.error('Unknown form.')
+        return handleHackathonModal(i, userId, deps.hackathon, out.author)
+      }
       if (!deps.missionReview) return out.error('Unknown form.')
       return await handleReviewModal(i, userId, deps.missionReview, (h, b) => out.error(h, b))
     }
@@ -818,6 +828,12 @@ async function command(i: Interaction, userId: string, deps: HandlerDeps, cur: s
       return { type: ResponseType.DEFERRED_CHANNEL_MESSAGE, ...(isPublic ? {} : { data: { flags: EPHEMERAL } }) }
     }
 
+    case 'hackathon': {
+      // No I/O here: the switches (hackathons.teamsEnabled, hackathons.commandEnabled) and the rate limit are checked in the deferred job.
+      if (!deps.hackathon) return out.error("/hackathon isn't enabled yet.")
+      return handleHackathonCommand(i, userId, deps.hackathon, out.author)
+    }
+
     default:
       return out.error('Unknown command.')
   }
@@ -853,6 +869,10 @@ async function component(i: Interaction, userId: string, deps: HandlerDeps, cur:
   if ((i.data?.custom_id ?? '').startsWith('mr:')) {
     if (!deps.missionReview) return out.error('Unknown button.')
     return handleReviewButton(i, userId, deps.missionReview, (h, b) => out.error(h, b))
+  }
+  if (isHackathonInteraction(i)) {
+    if (!deps.hackathon) return out.error('Unknown button.')
+    return handleHackathonButton(i, userId, deps.hackathon, out.author)
   }
   if (isSongVoteInteraction(i)) {
     if (!deps.songVote) return out.error('Unknown button.')
@@ -903,6 +923,8 @@ async function autocomplete(i: Interaction, deps: HandlerDeps): Promise<Interact
     const kind =
       f?.name === 'crew' && sub?.name === 'list' ? 'crew' : f?.name === 'crew' && sub?.name === 'add' ? 'addCrew' : f?.name === 'task' && (sub?.name === 'claim' || sub?.name === 'drop') ? sub.name : null
     if (kind && userId) choices = (await deps.task.choices(kind, userId, String(f?.value ?? ''), i.member?.roles ?? [])).slice(0, 25)
+  } else if (i.data?.name === 'hackathon' && deps.hackathon) {
+    return hackathonAutocomplete(i, deps.hackathon)
   } else if (i.data?.name === 'progress' && focused?.name === 'crew' && deps.progress && (await deps.progress.enabled())) {
     choices = (await deps.progress.crewChoices(String(focused.value ?? ''))).slice(0, 25)
   }

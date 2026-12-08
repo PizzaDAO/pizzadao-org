@@ -6,7 +6,9 @@ import { EditorialMasthead, EditorialPage, paperCard, pillInk } from "@/app/ui/s
 import { prisma } from "@/app/lib/db";
 import { toggleEnabled } from "@/app/lib/settings/toggles";
 import { publicHackathonWhere, toPublicHackathon } from "@/app/lib/hackathons/view";
+import { teamsAvailable } from "@/app/lib/hackathons/teams";
 import { dayText } from "../format";
+import TeamsPanel from "./TeamsPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function HackathonPage({ params }: Props) {
   const h = await find((await params).slug);
   if (!h) notFound();
-  const [t, locale] = await Promise.all([getTranslations("hackathons"), getLocale()]);
+  const [t, locale, teamsOn] = await Promise.all([getTranslations("hackathons"), getLocale(), teamsAvailable()]);
   const rows: Array<[string, string | null]> = [
     [t("starts"), dayText(h.startsAt, locale)],
     [t("ends"), dayText(h.endsAt, locale)],
@@ -59,6 +61,7 @@ export default async function HackathonPage({ params }: Props) {
           {t("back")}
         </Link>
       </p>
+      {teamsOn && <TeamsPanel slug={h.slug} />}
     </EditorialPage>
   );
 }

@@ -3823,6 +3823,8 @@ model Hackathon {
   submissionEndsAt   DateTime?
   prizeText          String?             @db.VarChar(200)
   tags               String[]            @default([])
+  /// Team size cap for this event, if it has one (else the hackathons.maxTeamSize setting).
+  teamMax            Int?
   aiConfidence       String?             @db.VarChar(8)
   /// Roles to ping when the post goes out; chosen at approval, filtered through the allowlist setting.
   pingRoleIds        String[]            @default([])
@@ -3838,10 +3840,17 @@ model Hackathon {
   postedAt           DateTime?
   postHash           String?             @db.VarChar(64)
   postError          String?             @db.VarChar(300)
+  /// Lease of the post refresh in progress (app/lib/hackathons/discord-post.ts refreshPostedHackathon).
+  postRefreshUntil   DateTime?
+  /// Owner of that lease: every later step of the refresh matches on it.
+  postRefreshToken   String?             @db.VarChar(32)
+  /// Something changed while a refresh held the lease: the holder renders again.
+  postDirty          Boolean             @default(false)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   sightings          HackathonSighting[]
   teams              HackathonTeam[]
+  interests          HackathonInterest[]
 
   @@index([status, submissionEndsAt])
 }
@@ -3873,6 +3882,8 @@ model HackathonEvent {
   /// Discord id, or system:<what>
   actor       String
   /// candidate | approved | rejected | merged | edited | posted | post_dry_run | post_failed | submission_confirmed
+  /// | interest | interest_removed | team_created | joined | requested | accepted | declined | left | removed
+  /// | captain_changed | withdrawn | thread_created | thread_failed
   kind        String
   /// web | discord | cron | admin
   via         String
@@ -3893,15 +3904,26 @@ model HackathonSourceState {
   stats     Json?
 }
 
-/// A group of members that built one project for a hackathon. In this phase an admin records and
-/// confirms submissions; self-serve team forming comes later. A confirmed submission is what the
-/// "Hack with PizzaDAO" mission checks.
+/// A group of members building one project for a hackathon. Members form teams on the site or from the
+/// Discord buttons (app/lib/hackathons/teams.ts); a reviewer may also record a confirmed submission
+/// directly. A confirmed submission is what the "Hack with PizzaDAO" mission checks.
 model HackathonTeam {
   id               String                @id @default(cuid())
   hackathonId      String
   name             String                @db.VarChar(60)
   captainDiscordId String
   status           HackathonTeamStatus   @default(FORMING)
+  /// Anyone may join (true) or the captain accepts each request (false).
+  open             Boolean               @default(true)
+  /// Skills the team is looking for (fixed list, app/lib/hackathons/teams.ts SKILLS).
+  lookingFor       String[]              @default([])
+  pitch            String?               @db.VarChar(500)
+  /// Private Discord thread of the team (hackathons.teamThreadsEnabled).
+  threadChannelId  String?
+  threadId         String?
+  threadClaimedAt  DateTime?
+  /// "uncertain: ..." = the thread may exist: a person checks before anything is retried.
+  threadError      String?               @db.VarChar(300)
   projectName      String?               @db.VarChar(120)
   repoUrl          String?               @db.VarChar(500)
   demoUrl          String?               @db.VarChar(500)
@@ -3916,6 +3938,22 @@ model HackathonTeam {
   members          HackathonTeamMember[]
 
   @@index([hackathonId, status])
+}
+
+/// "I'm in" / "looking for a team" on one hackathon.
+model HackathonInterest {
+  hackathonId    String
+  discordId      String
+  lookingForTeam Boolean   @default(true)
+  /// builder | designer | pm | marketing | any (fixed list)
+  skills         String[]  @default([])
+  note           String?   @db.VarChar(200)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  hackathon      Hackathon @relation(fields: [hackathonId], references: [id], onDelete: Cascade)
+
+  @@id([hackathonId, discordId])
+  @@index([discordId])
 }
 
 model HackathonTeamMember {

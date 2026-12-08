@@ -32,6 +32,8 @@ export interface EditPatch {
   submissionEndsAt?: string | null
   prizeText?: string | null
   tags?: string[]
+  /** Team size cap for this event (null: the hackathons.maxTeamSize setting). */
+  teamMax?: number | null
 }
 
 function parseDate(v: unknown): Date | null | undefined {
@@ -84,6 +86,10 @@ export function buildEditData(patch: EditPatch): { data: Prisma.HackathonUpdateI
       if (d === undefined) return { data, error: `Bad date in ${f}` }
       data[f] = d
     }
+  }
+  if (patch.teamMax !== undefined) {
+    if (patch.teamMax !== null && (typeof patch.teamMax !== 'number' || !Number.isInteger(patch.teamMax) || patch.teamMax < 1 || patch.teamMax > 20)) return { data, error: 'The team size must be 1 to 20 (or empty)' }
+    data.teamMax = patch.teamMax
   }
   if (patch.tags !== undefined) {
     if (!Array.isArray(patch.tags)) return { data, error: 'Bad tags' }

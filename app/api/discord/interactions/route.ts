@@ -29,6 +29,9 @@
 //      canReviewMission(member.roles, level), never your own; deferred update,
 //      then approveMission / rejectMission in after(). See
 //      app/lib/discord-interactions/mission-review.ts.
+// Hackathon teams (hackathons.teamsEnabled; /hackathon also needs hackathons.commandEnabled): the hk: buttons
+//      on the hackathon post, the Start-a-team form and /hackathon. Deferred ephemeral replies at once, then
+//      the same team service as the website in after() (app/lib/hackathons/discord-actions.ts), 20 per member per minute.
 // Admin money (/add-money, /remove-money): holders of ADMIN_ROLE_IDS
 //      (app/ui/constants.ts) or of PEP_ADMIN_ROLE_IDS / PEP_ADMIN_ROLE_NAMES
 //      (default "Pepperoni Mafia"); optional ADMIN_GRANT_MAX (default 10000)
@@ -106,6 +109,7 @@ import { defaultProposalCardDeps, syncTaskProposalCard } from "@/app/lib/call-ta
 import { stopCallReminders, stopNearbyInvites, stopProposalReminders } from "@/app/lib/reminders/prefs";
 import { liveCommandEnabled, mayRunLive, runLiveCommand, type LiveJob } from "@/app/lib/calls/live-announce-command";
 import { SITE_URL } from "@/app/lib/site-url";
+import { hackathonInteractionDeps } from "@/app/lib/hackathons/discord-deps";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -389,6 +393,11 @@ const taskProposals = taskProposalHandlerDeps(
   (id) => after(() => syncTaskProposalCard(id, defaultProposalCardDeps, { editOnly: true }).then(() => undefined)),
 );
 
+// Hackathon team buttons, the Start-a-team form and /hackathon: no I/O before the answer; the work runs after it.
+const hackathon = hackathonInteractionDeps(appUrl(), (fn) =>
+  after(() => fn().then(() => undefined, (err) => console.error("[hackathon] job failed:", err))),
+);
+
 const followups: FollowUpInteractionDeps = {
   respond: (a) => applyMemberAction({ ...a, actorId: a.discordId }),
   addLink: (a) => setDoneUrl({ ...a, actorId: a.discordId }),
@@ -471,6 +480,7 @@ function deps(guildId: string | undefined, settings: Settings | undefined): Hand
     taskProposals,
     followups,
     reminders,
+    hackathon,
   };
 }
 
@@ -495,10 +505,11 @@ export async function POST(req: Request) {
   }
 
   try {
-    // Review-card buttons and modals (mr:) answer within Discord's 3 s: they never use settings here
-    // (only the admin grant cap does), so skip the DB read on their critical path.
+    // Review-card buttons and modals (mr:) and the hackathon team buttons and form (hk:) answer within
+    // Discord's 3 s: they never use settings here (only the admin grant cap does), so skip the DB read on
+    // their critical path.
     const customId = interaction.data?.custom_id ?? "";
-    const settings = customId.startsWith("mr:") ? undefined : await loadSettings();
+    const settings = customId.startsWith("mr:") || customId.startsWith("hk:") ? undefined : await loadSettings();
     const res = await handleInteraction(interaction, deps(process.env.DISCORD_GUILD_ID?.trim(), settings));
     return NextResponse.json(res);
   } catch (err) {

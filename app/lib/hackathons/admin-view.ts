@@ -61,6 +61,7 @@ export async function getAdminOverview(env: Record<string, string | undefined> =
       submissionEndsAt: iso(h.submissionEndsAt),
       prizeText: h.prizeText,
       tags: h.tags,
+      teamMax: h.teamMax,
       confidence: h.aiConfidence,
       createdAt: h.createdAt.toISOString(),
       sightings: h.sightings.map((s) => ({ source: s.source, excerpt: s.excerpt, link: s.sourceUrl ?? discordJumpLink(s.sourceRef, guildId), spottedBy: s.byDiscordId, seenAt: s.seenAt.toISOString() })),

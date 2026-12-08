@@ -10,8 +10,14 @@
  *
  * Safety: the post is claimed first (postClaimedAt), a failure whose outcome is unknown (timeout, 5xx)
  * is marked "uncertain" and never retried blindly, and edits go out only when the rendered text changed.
+ *
+ * Teams (P4): while hackathons.enabled and hackathons.teamsEnabled are on, the post also carries the `hk:`
+ * buttons (I'm in, Looking for a team, Start a team, See teams; ./app/lib/discord-interactions/hackathon.ts)
+ * and a "N teams, M hackers" line. The post is re-rendered (hash-gated) on the next refresh: any roster or
+ * interest change, or an admin edit. So after turning teams on, a posted hackathon gets its buttons at its next
+ * refresh, not at the moment the switch flips.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import type { Hackathon } from '@prisma/client'
 import { prisma } from '@/app/lib/db'
@@ -21,6 +27,8 @@ import { loadSettings } from '@/app/lib/settings'
 import { savedChannelId } from '@/app/lib/settings/channels'
 import { resolveToggle } from '@/app/lib/settings/toggles'
 import { SITE_URL } from '@/app/lib/site-url'
+import type { Settings } from '@/app/lib/settings'
+import { teamCounts } from './teams'
 
 const API = 'https://discord.com/api/v10'
 const CLAIM_STALE_MS = 10 * 60 * 1000
@@ -54,8 +62,30 @@ export function escapeDiscord(text: string): string {
 
 const ts = (d: Date, style: 'D' | 'R') => `<t:${Math.floor(d.getTime() / 1000)}:${style}>`
 
+/** Team buttons and counts on the post (only while team forming is on). */
+export interface PostTeamInfo {
+  hackathonId: string
+  teams: number
+  hackers: number
+}
+
+/** The `hk:` buttons on a hackathon post. */
+export function teamButtons(hackathonId: string): unknown {
+  return {
+    type: 1,
+    components: [
+      { type: 2, style: 1, label: "I'm in", custom_id: `hk:in:${hackathonId}` },
+      { type: 2, style: 2, label: 'Looking for a team', custom_id: `hk:lft:${hackathonId}` },
+      { type: 2, style: 3, label: 'Start a team', custom_id: `hk:new:${hackathonId}` },
+      { type: 2, style: 2, label: 'See teams', custom_id: `hk:teams:${hackathonId}` },
+    ],
+  }
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
 /** The exact message for a hackathon. `roleIds` must already be filtered and capped by the caller. */
-export function renderHackathonPost(h: Renderable, roleIds: readonly string[], siteUrl: string = SITE_URL): RenderedPost {
+export function renderHackathonPost(h: Renderable, roleIds: readonly string[], siteUrl: string = SITE_URL, team?: PostTeamInfo | null): RenderedPost {
   const lines: string[] = []
   lines.push(`🍕 **${escapeDiscord(h.title)}**${h.organizer ? ` by ${escapeDiscord(h.organizer)}` : ''}`)
   if (h.summary) lines.push(escapeDiscord(h.summary.length > 280 ? `${h.summary.slice(0, 277)}...` : h.summary))
@@ -72,12 +102,14 @@ export function renderHackathonPost(h: Renderable, roleIds: readonly string[], s
   if (h.submissionEndsAt) deadlines.push(`Submit by ${ts(h.submissionEndsAt, 'R')}`)
   if (deadlines.length) lines.push(`⏳ ${deadlines.join('  ·  ')}`)
   lines.push(h.url)
+  if (team && (team.teams > 0 || team.hackers > 0)) lines.push(`👥 ${plural(team.teams, 'team', 'teams')}, ${plural(team.hackers, 'hacker', 'hackers')}`)
   if (roleIds.length) lines.push(roleIds.map((r) => `<@&${r}>`).join(' '))
   let content = lines.join('\n')
   if (content.length > DISCORD_MESSAGE_LIMIT) content = `${content.slice(0, DISCORD_MESSAGE_LIMIT - 1)}…`
   const buttons: unknown[] = [{ type: 2, style: 5, label: 'Event page', url: h.url }]
   if (h.slug) buttons.unshift({ type: 2, style: 5, label: 'On pizzadao.org', url: `${siteUrl}/hackathons/${h.slug}` })
-  const components = [{ type: 1, components: buttons }]
+  const components: unknown[] = [{ type: 1, components: buttons }]
+  if (team) components.push(teamButtons(team.hackathonId))
   // Edits never ping; the mention list is part of the hash only through the content text.
   const allowed_mentions = roleIds.length ? { parse: [] as [], roles: [...roleIds] } : { parse: [] as [] }
   const hash = createHash('sha256').update(JSON.stringify({ content, components })).digest('hex')
@@ -93,9 +125,13 @@ export interface PostDeps {
   fetchImpl?: typeof fetch
   env?: Record<string, string | undefined>
   now?: Date
+  /** Milliseconds clock for the refresh time budget (tests). */
+  clock?: () => number
 }
 
 const CAP_LOCK = 60431
+/** A post refresh starts no new render round after this long (its DB lease is 120 s). */
+const REFRESH_BUDGET_MS = 40_000
 
 type Tx = Pick<typeof prisma, 'hackathon' | 'hackathonEvent'>
 
@@ -110,6 +146,13 @@ async function roleTagPostsThisWeek(db: Tx, now: Date, exceptId: string): Promis
     where: { id: { not: exceptId }, postedAt: null, postMessageId: null, pingRoleIds: { isEmpty: false }, OR: [{ postClaimedAt: { not: null } }, { postError: { startsWith: 'uncertain:' } }] },
   })
   return posted + open
+}
+
+/** Team buttons and counts for the post, when team forming is on (else null). Throws if the counts cannot be read. */
+export async function postTeamInfo(hackathonId: string, settings: Settings, env: Record<string, string | undefined>): Promise<PostTeamInfo | null> {
+  if (!resolveToggle('hackathons.enabled', settings, env) || !resolveToggle('hackathons.teamsEnabled', settings, env)) return null
+  // A failed count read throws: the caller decides (a refresh fails; a first post shows the buttons without counts).
+  return { hackathonId, ...(await teamCounts(hackathonId)) }
 }
 
 /** The roles a post may tag now: the allowlisted ones, unless this week's cap is used up. */
@@ -138,7 +181,9 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
   if (h.pingRoleIds.length > wanted.length) notes.push('some chosen roles are no longer in the allowlist and were dropped')
   // For the preview (and the dry run): the roles as the cap stands now. The live post decides again under a lock.
   let roles = capRoles(wanted, wanted.length ? await roleTagPostsThisWeek(prisma, now, id) : 0, maxPings, notes)
-  let rendered = renderHackathonPost(h, roles)
+  // A first post can go out without counts (no counts line is shown at zero); only the buttons matter.
+  const team = await postTeamInfo(id, settings, env).catch(() => ({ hackathonId: id, teams: 0, hackers: 0 }))
+  let rendered = renderHackathonPost(h, roles, SITE_URL, team)
 
   // Why this would be a dry run.
   const channelId = await savedChannelId('discord.hackathonsChannelId')
@@ -181,7 +226,7 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
   if (!claim.claimed) return { ok: false, reason: 'already_posting' }
   if (claim.roles.length !== roles.length) {
     roles = claim.roles
-    rendered = renderHackathonPost(h, roles)
+    rendered = renderHackathonPost(h, roles, SITE_URL, team)
     notes.push(...claimNotes)
   }
 
@@ -228,25 +273,82 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
 /**
  * Edit the posted message after the hackathon's details changed. Only when the rendered text differs from
  * what is posted, only live (same gates as posting), and never pings (edits carry no role mentions).
+ *
+ * Concurrent refreshes (several roster changes at once) are serialized with an owned lease and a dirty flag,
+ * never a transaction or lock held across the Discord call. Each step is one autocommit statement:
+ *   1. mark the post dirty;
+ *   2. claim the lease if it is free or expired by the DATABASE clock: postRefreshUntil = now() + 120 s, a
+ *      fresh owner token, postDirty = false. If someone holds it, return: the holder sees the dirty flag;
+ *   3. the holder reads the counts and the stored hash fresh, edits Discord only if the hash changed, and
+ *      stores the hash (only while it still owns the lease);
+ *   4. release only if nothing marked it dirty meanwhile; else clear the flag, renew the lease and render
+ *      again (step 3). postDirty is only ever cleared right before a render.
+ * Every step after the claim matches on the owner token, so a holder whose lease expired and was taken over
+ * cannot store a hash or release the new holder's lease. New rounds stop after a time budget (~40 s): the
+ * lease is then released with postDirty left true, so the next change refreshes again. If the team counts
+ * cannot be read the refresh fails (it never renders a post with missing counts) and postDirty stays true.
  */
 export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): Promise<{ edited: boolean; reason?: string }> {
   const env = deps.env ?? process.env
-  const h = await prisma.hackathon.findUnique({ where: { id } })
-  if (!h || !h.postMessageId || !h.postChannelId || h.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
+  const clock = deps.clock ?? Date.now
+  const pre = await prisma.hackathon.findUnique({ where: { id }, select: { postMessageId: true, postChannelId: true, status: true } })
+  if (!pre || !pre.postMessageId || !pre.postChannelId || pre.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
   const settings = await loadSettings()
   if (settings.readFailed || env.VERCEL_ENV !== 'production' || !resolveToggle('hackathons.postEnabled', settings, env) || !env.DISCORD_BOT_TOKEN) return { edited: false, reason: 'posting_off' }
-  // The roles the post actually went out with (the weekly cap may have removed some): an edit never adds them back.
-  const posted = await prisma.hackathonEvent.findFirst({ where: { hackathonId: id, kind: 'posted' }, orderBy: { at: 'desc' }, select: { data: true } })
-  const sent = (posted?.data as { roles?: unknown } | null)?.roles
-  const roles = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : []
-  const rendered = renderHackathonPost(h, roles)
-  if (rendered.hash === h.postHash) return { edited: false, reason: 'unchanged' }
-  try {
-    await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken: env.DISCORD_BOT_TOKEN }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
-    await prisma.hackathon.update({ where: { id }, data: { postHash: rendered.hash } })
-    return { edited: true }
-  } catch (e) {
-    return { edited: false, reason: e instanceof Error ? e.message.slice(0, 120) : 'edit_failed' }
+  const botToken = env.DISCORD_BOT_TOKEN
+
+  await prisma.hackathon.updateMany({ where: { id }, data: { postDirty: true } })
+  const owner = randomBytes(12).toString('hex')
+  const claimed = await prisma.$executeRaw`UPDATE "Hackathon" SET "postRefreshUntil" = now() + interval '120 seconds', "postRefreshToken" = ${owner}, "postDirty" = false WHERE "id" = ${id} AND ("postRefreshUntil" IS NULL OR "postRefreshUntil" < now())`
+  if (!claimed) return { edited: false, reason: 'refresh_in_progress' }
+
+  const mine = { id, postRefreshToken: owner }
+  // Release the lease (only ours); postDirty is left as it is.
+  const release = () => prisma.hackathon.updateMany({ where: mine, data: { postRefreshUntil: null, postRefreshToken: null } })
+  const started = clock()
+  let edited = false
+  for (;;) {
+    const h = await prisma.hackathon.findUnique({ where: { id } })
+    if (!h || !h.postMessageId || !h.postChannelId || h.status !== 'APPROVED') {
+      await release()
+      return { edited, reason: 'not_posted' }
+    }
+    // The roles the post actually went out with (the weekly cap may have removed some): an edit never adds them back.
+    const posted = await prisma.hackathonEvent.findFirst({ where: { hackathonId: id, kind: 'posted' }, orderBy: { at: 'desc' }, select: { data: true } })
+    const sent = (posted?.data as { roles?: unknown } | null)?.roles
+    const roles = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : []
+    let team: PostTeamInfo | null
+    try {
+      team = await postTeamInfo(id, settings, env)
+    } catch {
+      // Never render the post with missing counts: leave it as it is (still dirty); the next change refreshes it.
+      await prisma.hackathon.updateMany({ where: mine, data: { postRefreshUntil: null, postRefreshToken: null, postDirty: true } })
+      return { edited, reason: 'counts_unavailable' }
+    }
+    const rendered = renderHackathonPost(h, roles, SITE_URL, team)
+    if (rendered.hash !== h.postHash) {
+      try {
+        await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
+      } catch (e) {
+        await prisma.hackathon.updateMany({ where: mine, data: { postRefreshUntil: null, postRefreshToken: null, postDirty: true } })
+        return { edited, reason: e instanceof Error ? e.message.slice(0, 120) : 'edit_failed' }
+      }
+      edited = true
+      const stored = await prisma.hackathon.updateMany({ where: mine, data: { postHash: rendered.hash } })
+      // Our lease expired and someone else took over: their render is the one that counts.
+      if (stored.count === 0) return { edited, reason: 'lease_lost' }
+    }
+    // Release only if nobody marked the post dirty while we rendered.
+    const done = await prisma.hackathon.updateMany({ where: { ...mine, postDirty: false }, data: { postRefreshUntil: null, postRefreshToken: null } })
+    if (done.count > 0) return edited ? { edited } : { edited, reason: 'unchanged' }
+    if (clock() - started >= REFRESH_BUDGET_MS) {
+      // Out of time while still dirty: release, keep postDirty = true for the next refresh.
+      await release()
+      return { edited, reason: 'still_changing' }
+    }
+    // Dirty: clear the flag and renew the lease in one step, then render it (step 3 again).
+    const renewed = await prisma.$executeRaw`UPDATE "Hackathon" SET "postRefreshUntil" = now() + interval '120 seconds', "postDirty" = false WHERE "id" = ${id} AND "postRefreshToken" = ${owner}`
+    if (!renewed) return { edited, reason: 'lease_lost' }
   }
 }
 

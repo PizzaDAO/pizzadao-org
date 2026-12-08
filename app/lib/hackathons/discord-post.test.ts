@@ -41,6 +41,8 @@ beforeEach(() => {
   p.hackathon.update.mockResolvedValue({})
   p.hackathonEvent.findMany.mockResolvedValue([])
   p.hackathonEvent.create.mockResolvedValue({})
+  // The refresh lease claim / renew (raw UPDATEs): granted.
+  ;(prisma as unknown as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw.mockResolvedValue(1)
 })
 
 describe('renderHackathonPost', () => {
@@ -308,5 +310,141 @@ describe('resolveUncertainPost', () => {
     expect((await resolveUncertainPost('h1', { messageId: '888888888888888888' }, 'u1')).ok).toBe(true)
     expect(p.hackathon.update.mock.calls.at(-1)![0].data).toMatchObject({ postMessageId: '888888888888888888', postError: null })
     expect((await resolveUncertainPost('h1', { reset: true }, 'u1')).ok).toBe(true)
+  })
+})
+
+describe('team buttons (P4)', () => {
+  it('no hk: buttons or counts unless team forming is on', () => {
+    const r = renderHackathonPost(hackathon() as never, [], 'https://site.test')
+    expect(JSON.stringify(r.components)).not.toContain('hk:')
+    expect(r.content).not.toContain('👥')
+  })
+
+  it('with team info: the four hk: buttons in a second row, the counts line, and a different hash', () => {
+    const off = renderHackathonPost(hackathon() as never, [], 'https://site.test')
+    const on = renderHackathonPost(hackathon() as never, [], 'https://site.test', { hackathonId: 'h1', teams: 2, hackers: 1 })
+    const ids = JSON.stringify(on.components)
+    for (const id of ['hk:in:h1', 'hk:lft:h1', 'hk:new:h1', 'hk:teams:h1']) expect(ids).toContain(id)
+    expect(on.components).toHaveLength(2)
+    expect(on.content).toContain('👥 2 teams, 1 hacker')
+    expect(on.hash).not.toBe(off.hash)
+    expect(on.allowed_mentions).toEqual({ parse: [] })
+    // No counts line before anyone joined.
+    expect(renderHackathonPost(hackathon() as never, [], 'https://site.test', { hackathonId: 'h1', teams: 0, hackers: 0 }).content).not.toContain('👥')
+  })
+
+  it('a live post carries the buttons once teams are switched on', async () => {
+    settingsState.set = new Set(['hackathons.postEnabled', 'hackathons.enabled', 'hackathons.teamsEnabled'])
+    Object.assign(settingsState.values, { 'hackathons.enabled': true, 'hackathons.teamsEnabled': true })
+    p.hackathonTeam.count.mockResolvedValue(0)
+    p.hackathonTeamMember.findMany.mockResolvedValue([])
+    p.hackathonInterest.findMany.mockResolvedValue([])
+    const fetchImpl = okFetch()
+    const r = await postHackathon('h1', 'rev1', { env: prod, fetchImpl: fetchImpl as never, now })
+    expect(r).toMatchObject({ ok: true, mode: 'live' })
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body))
+    expect(JSON.stringify(body.components)).toContain('hk:teams:h1')
+  })
+})
+
+describe('refresh lease and dirty flag', () => {
+  type Where = { id?: string; postRefreshToken?: string; postDirty?: boolean; postClaimedAt?: unknown }
+  type Data = Record<string, unknown>
+  const raw = () => (prisma as unknown as { $executeRaw: ReturnType<typeof vi.fn> }).$executeRaw
+  const posted = (over: Record<string, unknown> = {}) => hackathon({ postedAt: now, postMessageId: '888888888888888888', postChannelId: '555555555555555555', postHash: 'old', ...over })
+  const teamsOn = () => {
+    settingsState.set = new Set(['hackathons.postEnabled', 'hackathons.enabled', 'hackathons.teamsEnabled'])
+    Object.assign(settingsState.values, { 'hackathons.enabled': true, 'hackathons.teamsEnabled': true })
+    p.hackathonTeamMember.findMany.mockResolvedValue([])
+    p.hackathonInterest.findMany.mockResolvedValue([])
+  }
+  /** The owner token the claim wrote (a value of the first raw UPDATE). */
+  const ownerToken = () => (raw().mock.calls[0] as unknown[]).slice(1).find((v) => typeof v === 'string' && /^[0-9a-f]{24}$/.test(v)) as string
+  const contents = (fetchImpl: ReturnType<typeof vi.fn>) => (fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>).map((c) => JSON.parse(String(c[1].body)).content as string)
+
+  beforeEach(() => {
+    raw().mockReset()
+    raw().mockResolvedValue(1)
+    p.hackathon.findUnique.mockResolvedValue(posted())
+    p.hackathon.updateMany.mockImplementation(async () => ({ count: 1 }))
+  })
+
+  it('another refresh holds the lease (claimed by the DB clock): mark dirty and return without touching Discord', async () => {
+    raw().mockResolvedValue(0)
+    const fetchImpl = vi.fn()
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: false, reason: 'refresh_in_progress' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(p.hackathon.updateMany.mock.calls[0][0]).toEqual({ where: { id: 'h1' }, data: { postDirty: true } })
+    const sql = (raw().mock.calls[0][0] as string[]).join('?')
+    expect(sql).toContain(`now() + interval '120 seconds'`)
+    expect(sql).toContain(`"postRefreshUntil" < now()`)
+  })
+
+  it('every step after the claim is scoped to the owner token', async () => {
+    await refreshPostedHackathon('h1', { env: prod, fetchImpl: vi.fn(async () => new Response('{}', { status: 200 })) as never, now })
+    const token = ownerToken()
+    const after = p.hackathon.updateMany.mock.calls.slice(1).map((c) => c[0].where as Where)
+    expect(after.length).toBeGreaterThan(0)
+    expect(after.every((w) => w.postRefreshToken === token)).toBe(true)
+  })
+
+  it('a stale holder (lease taken over) cannot store its hash, release, or edit again', async () => {
+    teamsOn()
+    p.hackathonTeam.count.mockResolvedValue(1)
+    // The token no longer matches: every token-scoped write changes nothing.
+    p.hackathon.updateMany.mockImplementation(async ({ where }: { where: Where }) => ({ count: where.postRefreshToken ? 0 : 1 }))
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: true, reason: 'lease_lost' })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    // No release attempt after the lost lease, and nothing written without the token.
+    const writes = p.hackathon.updateMany.mock.calls.slice(1).map((c) => c[0] as { where: Where; data: Data })
+    expect(writes).toHaveLength(1)
+    expect(writes[0].data).toEqual({ postHash: expect.any(String) })
+  })
+
+  it('a change made meanwhile (dirty at release) is rendered: the last change wins', async () => {
+    teamsOn()
+    p.hackathonTeam.count.mockResolvedValueOnce(1).mockResolvedValueOnce(2)
+    let releases = 0
+    p.hackathon.updateMany.mockImplementation(async ({ where }: { where: Where }) => ({ count: where.postDirty === false ? (releases++ === 0 ? 0 : 1) : 1 }))
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: true })
+    const bodies = contents(fetchImpl)
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toContain('1 team,')
+    expect(bodies[1]).toContain('2 teams,')
+    // The renew (clears dirty) happened right before the second render, scoped to the token.
+    const renew = (raw().mock.calls[1][0] as string[]).join('?')
+    expect(renew).toContain('"postDirty" = false')
+    expect(renew).toContain('"postRefreshToken" =')
+  })
+
+  it('out of time while still dirty: the lease is released and postDirty is NOT cleared', async () => {
+    teamsOn()
+    p.hackathonTeam.count.mockResolvedValue(1)
+    p.hackathon.updateMany.mockImplementation(async ({ where }: { where: Where }) => ({ count: where.postDirty === false ? 0 : 1 }))
+    const times = [0, 41_000]
+    const clock = () => times.shift() ?? 41_000
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now, clock })).toEqual({ edited: true, reason: 'still_changing' })
+    // Only the claim ran: no renew (which would clear the flag without a render).
+    expect(raw()).toHaveBeenCalledTimes(1)
+    const last = p.hackathon.updateMany.mock.calls.at(-1)![0] as { where: Where; data: Data }
+    expect(last.data).toEqual({ postRefreshUntil: null, postRefreshToken: null })
+    expect(p.hackathon.updateMany.mock.calls.some((c) => (c[0] as { data: Data }).data.postDirty === false)).toBe(false)
+  })
+
+  it('counts that cannot be read never reach Discord (no "0 teams" post); the lease is released, dirty kept', async () => {
+    teamsOn()
+    p.hackathonTeam.count.mockRejectedValue(new Error('db down'))
+    const fetchImpl = vi.fn()
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: false, reason: 'counts_unavailable' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(p.hackathon.updateMany.mock.calls.at(-1)![0]).toEqual({ where: { id: 'h1', postRefreshToken: ownerToken() }, data: { postRefreshUntil: null, postRefreshToken: null, postDirty: true } })
+  })
+
+  it('never holds a transaction around the Discord call', async () => {
+    await refreshPostedHackathon('h1', { env: prod, fetchImpl: vi.fn(async () => new Response('{}', { status: 200 })) as never, now })
+    expect((prisma as unknown as { $transaction: ReturnType<typeof vi.fn> }).$transaction).not.toHaveBeenCalled()
   })
 })

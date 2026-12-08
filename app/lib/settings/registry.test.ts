@@ -418,6 +418,9 @@ describe('settings registry', () => {
       ['proofOfPizza.siteUrl', 'https://proofof.pizza'],
       ['hackathons.enabled', false],
       ['hackathons.postEnabled', false],
+      ['hackathons.teamsEnabled', false],
+      ['hackathons.teamThreadsEnabled', false],
+      ['hackathons.commandEnabled', false],
       ['hackathons.source.discordEnabled', false],
       ['hackathons.source.callsEnabled', false],
       ['hackathons.source.telegramEnabled', false],
@@ -430,6 +433,8 @@ describe('settings registry', () => {
       ['hackathons.approverCrewId', 'biz_dev'],
       ['hackathons.model', ''],
       ['discord.hackathonsChannelId', ''],
+      ['discord.hackathonTeamsChannelId', ''],
+      ['hackathons.maxTeamSize', 6],
       ['hackathons.maxRolePingsPerWeek', 3],
       ['hackathons.maxNewCandidatesPerRun', 15],
     ])

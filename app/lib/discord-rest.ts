@@ -183,6 +183,8 @@ export async function postDiscordMessage(
  * mission review card after a decision. A short JSON 429 is waited out and
  * retried (a 429 changed nothing); a Cloudflare block or any other error throws.
  */
+const EDIT_TIMEOUT_MS = 10_000;
+
 export async function editDiscordMessage(
   target: { channelId: string; messageId: string; botToken: string },
   body: Partial<DiscordMessageBody>,
@@ -204,7 +206,8 @@ export async function editDiscordMessage(
     cache: "no-store",
   };
   for (let attempt = 1; ; attempt++) {
-    const res = await doFetch(`https://discord.com/api/v10/channels/${target.channelId}/messages/${target.messageId}`, init);
+    // Each attempt has its own timeout, so a hung Discord call cannot hold the caller (or a lease) for ever.
+    const res = await doFetch(`https://discord.com/api/v10/channels/${target.channelId}/messages/${target.messageId}`, { ...init, signal: AbortSignal.timeout(EDIT_TIMEOUT_MS) });
     const text = await res.text();
     if (res.ok) return;
     if (res.status === 429) {

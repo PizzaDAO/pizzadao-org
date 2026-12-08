@@ -650,6 +650,20 @@ Built in PR "hackathon tracker core" (everything off by default):
 - Missions: the "Hack with PizzaDAO" Anytime bonus mission (`scripts/hackathons/seed-mission.ts`, inactive, reward
   0) and the verifier `hackathon_submitted`, which passes once a reviewer confirms a team's submission.
 
-Deferred to follow-up PRs: team forming (web and Discord buttons, `hk:` interactions, `/hackathon` command), private
-team threads, self-serve submissions and the checklist, timed reminders, the write-up helper, the agenda list,
-the optional review card in a private channel, the "Open hackathons" block on `/missions`, sitemap entries.
+Built in PR "hackathon team builder" (P4, everything off by default; migration `20270111090000_hackathon_teams`,
+additive, needs `20270109090000_hackathons` first):
+- `HackathonInterest` ("I'm in" / "looking for a team", skills, note), team columns (open, lookingFor, pitch, thread
+  fields) and `Hackathon.teamMax`.
+- One team service, `app/lib/hackathons/teams.ts` (web and Discord share it): interest, create, join (open) or ask
+  (captain approves), accept / decline, leave (captain hand-over, last one out withdraws), remove, transfer,
+  withdraw, settings. One live team per member and hackathon, team size cap, row lock on joins.
+- Web: `/hackathons/<slug>` team panel and `/api/hackathons/<slug>/{teams,interest,teams/<id>}`.
+- Discord: `hk:` buttons on the hackathon post (I'm in, Looking for a team, Start a team, See teams, Join, Leave,
+  Accept / Decline), deferred at once; `/hackathon` defined (`HACKATHON_COMMAND`) but not registered.
+- Private team threads (`app/lib/hackathons/team-threads.ts`) with member sync and the join-request card.
+- Settings: `hackathons.teamsEnabled`, `hackathons.teamThreadsEnabled`, `hackathons.commandEnabled`,
+  `discord.hackathonTeamsChannelId`, `hackathons.maxTeamSize`.
+
+Deferred to follow-up PRs (P5 and extras): self-serve submissions and the checklist card, the confirm queue,
+timed reminders, the write-up helper, the agenda list, the optional review card in a private channel, the
+"Open hackathons" block on `/missions`, sitemap entries, captain invites, `/hackathon submit` and `suggest`.

@@ -5,7 +5,7 @@ type Sighting = { source: string; excerpt: string | null; link: string | null; s
 type Candidate = {
   id: string; title: string; kind: string; url: string; needsLink: boolean; organizer: string | null; summary: string | null;
   online: boolean | null; location: string | null; startsAt: string | null; endsAt: string | null; registrationEndsAt: string | null;
-  submissionEndsAt: string | null; prizeText: string | null; tags: string[]; confidence: string | null; createdAt: string;
+  submissionEndsAt: string | null; prizeText: string | null; tags: string[]; teamMax?: number | null; confidence: string | null; createdAt: string;
   sightings: Sighting[]; similar: { id: string; title: string }[];
 };
 type Approved = {
@@ -141,14 +141,14 @@ export default function HackathonsAdminPage() {
 type Act = (body: Record<string, unknown>, done: (res: Record<string, unknown>) => string) => Promise<boolean>;
 
 function CandidateCard({ c, data, busy, act, postNote }: { c: Candidate; data: Overview; busy: boolean; act: Act; postNote: (r: Record<string, unknown>) => string }) {
-  const [f, setF] = useState({ title: c.title, url: c.url, kind: c.kind, organizer: c.organizer ?? "", prizeText: c.prizeText ?? "", location: c.location ?? "", startsAt: dateInput(c.startsAt), endsAt: dateInput(c.endsAt), registrationEndsAt: dateInput(c.registrationEndsAt), submissionEndsAt: dateInput(c.submissionEndsAt) });
+  const [f, setF] = useState({ title: c.title, url: c.url, kind: c.kind, organizer: c.organizer ?? "", prizeText: c.prizeText ?? "", location: c.location ?? "", startsAt: dateInput(c.startsAt), endsAt: dateInput(c.endsAt), registrationEndsAt: dateInput(c.registrationEndsAt), submissionEndsAt: dateInput(c.submissionEndsAt), teamMax: c.teamMax ? String(c.teamMax) : "" });
   const [roles, setRoles] = useState<string[]>([]);
   const [deadlineUnknown, setDeadlineUnknown] = useState(false);
   const [postNow, setPostNow] = useState(false);
   const [reason, setReason] = useState("");
   const [mergeInto, setMergeInto] = useState("");
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const patch = () => ({ title: f.title, url: f.url, kind: f.kind, organizer: f.organizer || null, prizeText: f.prizeText || null, location: f.location || null, startsAt: toIso(f.startsAt), endsAt: toIso(f.endsAt), registrationEndsAt: toIso(f.registrationEndsAt), submissionEndsAt: toIso(f.submissionEndsAt) });
+  const patch = () => ({ title: f.title, url: f.url, kind: f.kind, organizer: f.organizer || null, prizeText: f.prizeText || null, location: f.location || null, startsAt: toIso(f.startsAt), endsAt: toIso(f.endsAt), registrationEndsAt: toIso(f.registrationEndsAt), submissionEndsAt: toIso(f.submissionEndsAt), teamMax: f.teamMax ? Number(f.teamMax) : null });
   const field = "min-h-11 w-full rounded border px-2";
   const mergeTargets = [...data.queue, ...data.approved].filter((o) => o.id !== c.id);
   return (
@@ -179,6 +179,7 @@ function CandidateCard({ c, data, busy, act, postNote }: { c: Candidate; data: O
         <label>Submissions close<input type="date" className={field} value={f.submissionEndsAt} onChange={set("submissionEndsAt")} /></label>
         <label>Prize<input className={field} value={f.prizeText} onChange={set("prizeText")} /></label>
         <label>Location<input className={field} value={f.location} onChange={set("location")} /></label>
+        <label>Team size cap (empty: the setting)<input type="number" min={1} max={20} className={field} value={f.teamMax} onChange={set("teamMax")} /></label>
       </div>
       <button disabled={busy} className="min-h-11 rounded border px-4 font-semibold" onClick={() => act({ action: "edit", id: c.id, patch: patch() }, () => "Saved.")}>Save changes</button>
 
