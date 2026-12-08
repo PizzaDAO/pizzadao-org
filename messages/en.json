@@ -1178,6 +1178,7 @@
       "scheduleError": "Couldn't post the schedule. Try again in a minute.",
       "scheduleEmpty": "No other crew calls are scheduled this week.",
       "postOnX": "Post on X",
+      "openTreasury": "Open the treasury",
       "repostOnX": "Repost the stream",
       "xHint": "Opens X with the text filled in. You press Post.",
       "postKitchen": "Post the kitchen link in chat",

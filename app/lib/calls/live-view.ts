@@ -26,6 +26,7 @@ import { DEFAULT_PFP_URL } from '@/app/lib/pfp-default'
 import { updatesEnabled } from '@/app/lib/call-updates/run'
 import { resolveToggle } from '@/app/lib/settings/toggles'
 import { xAmplifyFor } from './x-intent'
+import { parseWallets } from '@/app/lib/treasury/config'
 
 export interface PublicLive {
   /** The recorder session id: actions and cursors name the call they are for. */
@@ -119,6 +120,8 @@ export interface MemberCall extends PublicLive {
   xAmplify: { text: string; post: string; repost: string | null } | null
   /** Hosts with a checklist, when the kitchen button is on and a kitchen channel is set: shows "post the kitchen link in the call chat". */
   kitchenButton: boolean
+  /** Hosts with a checklist, when the public /treasury page exists (switch on and wallets listed): shows the treasury link. */
+  treasuryButton: boolean
 }
 
 export interface MemberLive {
@@ -276,6 +279,7 @@ export async function memberLiveView(
         scheduleButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env) && resolveToggle('calls.updatesScheduleChatEnabled', settings, process.env),
         xAmplify: access.host && !!hostChecklistFor(s.crewId, settings) && resolveToggle('calls.xIntentButtonsEnabled', settings, process.env) ? xAmplifyFor(s, settings) : null,
         kitchenButton: access.host && !!hostChecklistFor(s.crewId, settings) && !!s.channelId && resolveToggle('calls.kitchenButtonEnabled', settings, process.env) && !!settings.get('calls.kitchenChannelId'),
+        treasuryButton: access.host && !!hostChecklistFor(s.crewId, settings) && resolveToggle('treasury.publicEnabled', settings) && parseWallets(settings.get('treasury.wallets')).items.length > 0,
       }
     }),
   )

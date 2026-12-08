@@ -248,6 +248,15 @@ describe('xAmplify and kitchenButton', () => {
     access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: true })
     expect((await call(settingsWith({ 'calls.kitchenButtonEnabled': true }))).kitchenButton).toBe(false)
   })
+  it('treasuryButton needs a host, the public treasury switch and a wallet', async () => {
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: true, checklist: true })
+    const wallet = 'Main | 0xBA5E28a2D1C8cF67Ac9E0dfc850DC8b7b21A4DE2 | base'
+    expect((await call(settingsWith({ 'treasury.publicEnabled': true, 'treasury.wallets': wallet }))).treasuryButton).toBe(true)
+    expect((await call(settingsWith({ 'treasury.publicEnabled': false, 'treasury.wallets': wallet }))).treasuryButton).toBe(false)
+    expect((await call(settingsWith({ 'treasury.publicEnabled': true, 'treasury.wallets': '' }))).treasuryButton).toBe(false)
+    access.mockResolvedValue({ actionItems: { visible: true, minLevel: 4 }, host: false, checklist: true })
+    expect((await call(settingsWith({ 'treasury.publicEnabled': true, 'treasury.wallets': wallet }))).treasuryButton).toBe(false)
+  })
 })
 
 describe('polling cost', () => {

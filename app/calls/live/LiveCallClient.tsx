@@ -17,7 +17,7 @@ import type { PollView, QuestionView } from "@/app/lib/calls/live-qa";
 const MAX_QUESTION = 280;
 
 type PublicResponse = { calls: PublicLive[]; pollSeconds: number };
-type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton" | "xAmplify" | "kitchenButton">>;
+type CallState = PublicLive & Partial<Pick<MemberCall, "present" | "stoppedBy" | "itemsLocked" | "questions" | "polls" | "crew" | "hostChecklist" | "closingSong" | "updatesButton" | "scheduleButton" | "xAmplify" | "kitchenButton" | "treasuryButton">>;
 
 interface State {
     signedIn: boolean;
@@ -199,7 +199,7 @@ function LiveCall({ live, state, items, onChanged, locale }: { live: CallState; 
                 </section>
             ) : (
                 <>
-                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} xAmplify={live.xAmplify ?? null} kitchenButton={live.kitchenButton ?? false} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
+                    {live.hostChecklist && live.hostChecklist.length > 0 && <HostChecklist sessionId={live.sessionId} steps={live.hostChecklist} closingSong={live.closingSong ?? null} updatesButton={live.updatesButton ?? false} scheduleButton={live.scheduleButton ?? false} xAmplify={live.xAmplify ?? null} kitchenButton={live.kitchenButton ?? false} treasuryButton={live.treasuryButton ?? false} crewId={live.crewId} day={live.startedAt.slice(0, 10)} />}
                     {live.crew && <CrewSection crew={live.crew} />}
                     <PresentSection present={live.present ?? []} stoppedBy={live.stoppedBy ?? []} />
                     <ItemsSection items={items} locked={live.itemsLocked ?? null} />
@@ -255,7 +255,7 @@ function UpdatesPreviewPanel({ state, data }: { state: "idle" | "busy" | "error"
 }
 
 /** The Community Call run-of-show. Ticks are kept in this browser only (per call). */
-function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, xAmplify, kitchenButton, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; xAmplify: NonNullable<MemberCall["xAmplify"]> | null; kitchenButton: boolean; crewId: string | null; day: string }) {
+function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleButton, xAmplify, kitchenButton, treasuryButton, crewId, day }: { sessionId: string; steps: NonNullable<MemberCall["hostChecklist"]>; closingSong: string | null; updatesButton: boolean; scheduleButton: boolean; xAmplify: NonNullable<MemberCall["xAmplify"]> | null; kitchenButton: boolean; treasuryButton: boolean; crewId: string | null; day: string }) {
     const t = useTranslations("callsPage.live");
     const [song, setSong] = useState<"idle" | "busy" | "ok" | "error">("idle");
     const playSong = async () => {
@@ -449,6 +449,15 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
             <span className="text-sm text-foreground/60">{t("xHint")}</span>
         </span>
     ) : null;
+    // The treasury button sits on the treasury update step (step text only).
+    const treasuryStep = treasuryButton ? steps.findIndex((st) => /treasury/i.test(st.step)) : -1;
+    const treasuryControl = (
+        <span className="mt-2 flex flex-wrap items-center gap-3">
+            <a className={pillInk} href="/treasury" target="_blank" rel="noopener noreferrer">
+                {t("openTreasury")}
+            </a>
+        </span>
+    );
     return (
         <section className={`${paperCard} min-w-0 p-5`} aria-labelledby="host-checklist-title">
             <h2 id="host-checklist-title" className="m-0 text-lg font-bold">{t("checklistTitle")}</h2>
@@ -479,6 +488,7 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
                         {i === scheduleStep && <div className="pl-7">{scheduleControl}</div>}
                         {i === kitchenStep && <div className="pl-7">{kitchenControl}</div>}
                         {i === xStep && <div className="pl-7">{xControl}</div>}
+                        {i === treasuryStep && <div className="pl-7">{treasuryControl}</div>}
                         {i === songStep && <div className="pl-7">{songButton}</div>}
                     </li>
                 ))}
