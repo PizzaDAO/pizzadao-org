@@ -4,7 +4,8 @@
  * The tab is a Google Sheets "Table", so GViz returns mangled, concatenated column labels (e.g. the date
  * column is "Events Crew Host Playbook Date", the name column "PizzaDAO Crew PizzaDAO Discord Event").
  * Columns are found by the LAST word of the label first (Status, Date, Event, Host, City), then by any
- * label containing the keyword. Rows with Status "Skip", no date or no name are dropped.
+ * label containing the keyword. The fetch asks for headers=0 so GViz never guesses the header rows: the
+ * labels then come back empty and the real header row (Type, Status, Date, Event...) is found in the data. Rows with Status "Skip", no date or no name are dropped.
  */
 import { fetchGviz } from '@/app/lib/sheets/gviz'
 import type { GvizCell, GvizTable } from '@/app/lib/types/gviz'
@@ -104,7 +105,7 @@ export async function fetchSheetEvents(o: { sheetId: string; tab: string; fetchI
   if (!id) return null
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const load = (o.fetchImpl ?? fetchGviz)(id, { tab: o.tab.trim() || EVENTS_SHEET_TAB_DEFAULT }, { revalidate: 300, tags: ['call-updates-events'] })
+    const load = (o.fetchImpl ?? fetchGviz)(id, { tab: o.tab.trim() || EVENTS_SHEET_TAB_DEFAULT, headers: 0 }, { revalidate: 300, tags: ['call-updates-events'] })
     const timeout = new Promise<never>((_, rej) => {
       timer = setTimeout(() => rej(new Error('timeout')), o.timeoutMs ?? FETCH_TIMEOUT_MS)
     })
@@ -129,11 +130,12 @@ export function dayDiff(from: string, to: string): number {
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** "today", "tomorrow", "on Thursday", "yesterday", "N days ago" for a day `diff` days from today. */
+/** "today", "tomorrow", "on Thursday", "next Thursday" (7 days out), "yesterday", "N days ago" for a day `diff` days from today. */
 export function sheetDayLabel(day: string, diff: number): string {
   if (diff === 0) return 'today'
   if (diff === 1) return 'tomorrow'
   if (diff === -1) return 'yesterday'
+  if (diff === 7) return `next ${WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()]}`
   if (diff < 0) return `${-diff} days ago`
   return `on ${WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()]}`
 }

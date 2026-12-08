@@ -59,6 +59,23 @@ describe('parseEventsTable', () => {
     expect(parseEventsTable(table)).toEqual([{ name: 'Pizza Day', day: '2026-11-19', city: 'Rome' }])
   })
 
+  it('reads the real headers=0 shape: empty labels, multi-row header, text dates', () => {
+    const t = (v: string) => ({ v })
+    const table = {
+      cols: LABELS.map(() => ({ label: '' })),
+      rows: [
+        row(t("PizzaDAO's Upcoming Events"), null, null, null, null, null, null, null),
+        row(t('General Links:'), null, t('Events Crew'), t('PizzaDAO Crew'), t('Party Presentation')),
+        row(t('Budget Template'), t('Sponsor Menu'), t('Host Playbook'), t('PizzaDAO Discord')),
+        row(t('Type'), t('Status'), t('Date'), t('Event'), t('Host'), t('Chat'), t('City'), t('Attendance')),
+        row(null, t('Skip'), t('Nov 4, 2026'), t('Devcon Mumbai')),
+        row(null, t('Seeking Team'), t('November 5-6'), t('Range Date Event')),
+        row(null, t('Seeking Team'), t('Nov 19, 2026'), t('University Blockchain Conference, Austin'), t('Scrimmy'), null, t('Austin')),
+      ],
+    }
+    expect(parseEventsTable(table)).toEqual([{ name: 'University Blockchain Conference, Austin', day: '2026-11-19', city: 'Austin' }])
+  })
+
   it('returns [] for a table without a name or date column', () => {
     expect(parseEventsTable({ cols: [{ label: 'Foo' }], rows: [row(s('x'))] })).toEqual([])
     expect(parseEventsTable(null)).toEqual([])
@@ -94,6 +111,7 @@ describe('day helpers', () => {
     expect(todayDay(new Date('2026-12-07T02:00:00Z'))).toBe('2026-12-06') // evening in New York
     expect(dayDiff('2026-12-07', '2026-12-10')).toBe(3)
     expect(sheetDayLabel('2026-12-10', 3)).toBe('on Thursday')
+    expect(sheetDayLabel('2026-12-17', 7)).toBe('next Thursday')
     expect(sheetDayLabel('2026-12-07', 0)).toBe('today')
     expect(sheetDayLabel('2026-12-08', 1)).toBe('tomorrow')
     expect(sheetDayLabel('2026-12-06', -1)).toBe('yesterday')
@@ -132,7 +150,7 @@ describe('events section with the sheet', () => {
 
   it('windows: today and the 7-day edges count, 8 days out or back does not', async () => {
     const lines = await run([ev('Today Thing', '2026-11-12'), ev('Edge Ahead', '2026-11-19'), ev('Too Far', '2026-11-20'), ev('Edge Back', '2026-11-05'), ev('Too Old', '2026-11-04')])
-    expect(lines).toEqual(['Coming up: Today Thing, today.', 'Coming up: Edge Ahead, on Thursday.', 'Recently: Edge Back, 7 days ago.'])
+    expect(lines).toEqual(['Coming up: Today Thing, today.', 'Coming up: Edge Ahead, next Thursday.', 'Recently: Edge Back, 7 days ago.'])
   })
 
   it('merges with Discord events soonest first, dedupes by normalized name (Discord wins), caps at three with one recent', async () => {
