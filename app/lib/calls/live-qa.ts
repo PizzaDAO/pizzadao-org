@@ -347,7 +347,7 @@ async function buildShared(sessionId: string, filter: PostFilter): Promise<QaSha
     // A call with endless music has a round per song: fetched on their own (newest first) so they never push out host polls.
     prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song' }, orderBy: { createdAt: 'desc' }, take: MAX_SONG_ROUNDS_SHOWN, include: { votes: { select: { optionIndex: true } } } }),
   ])
-  const polls = [...generalPolls, ...[...songPolls].reverse()]
+  const polls = [...generalPolls, ...[...[...songPolls].reverse()].reverse()]
   // A blocked term anywhere in what would be shown drops the whole question or poll.
   const questions: SharedQuestion[] = qs
     .filter((q) => !mentionsBlockedTerm(q.text, filter))
@@ -462,10 +462,10 @@ export async function publishedQa(sessionId: string, redactedIds: readonly strin
     prisma.callLiveQuestion.findMany({ where: { sessionId, hidden: false }, include: { votes: { select: { voterId: true } } }, take: 300 }),
     prisma.callLivePoll.findMany({ where: { sessionId, kind: 'general', status: { not: 'draft' } }, orderBy: { createdAt: 'asc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: 20 }),
     // Closed song rounds (oldest first) go on the recorded page too; fetched on their own so they never push out host polls.
-    prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song', status: 'closed' }, orderBy: { createdAt: 'asc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: MAX_SONG_ROUNDS_SHOWN }),
+    prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song', status: 'closed' }, orderBy: { createdAt: 'desc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: MAX_SONG_ROUNDS_SHOWN }),
   ])
   // Song rounds are created by the music bot, so the redacted-speaker filter on poll creators only applies to host polls.
-  const polls = [...generalPolls.filter((p) => !hidden.has(p.createdBy)), ...songPolls]
+  const polls = [...generalPolls.filter((p) => !hidden.has(p.createdBy)), ...[...songPolls].reverse()]
   const visibleQs = qs.filter((q) => !hidden.has(q.authorId) && !mentionsBlockedTerm(q.text, filter))
   const members = await resolveMemberIds(visibleQs.filter((q) => !q.anonymous).map((q) => q.authorId))
   const rows = visibleQs

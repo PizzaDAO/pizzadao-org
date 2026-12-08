@@ -766,6 +766,7 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
     // Song rounds arrive oldest first: by default keep the open round and the 2 most recent closed ones.
     const songRounds = polls.filter((x) => x.kind === "song");
     const keptSongs = new Set([...songRounds.filter((x) => x.status === "open"), ...songRounds.filter((x) => x.status !== "open").slice(-2)].map((x) => x.id));
+    const latestClosedSongId = songRounds.filter((x) => x.status === "closed").at(-1)?.id;
     const hasMoreSongs = songRounds.length > keptSongs.size;
     const shown = showAllSongs ? polls : polls.filter((x) => x.kind !== "song" || keptSongs.has(x.id));
     return (
@@ -795,7 +796,7 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
                                             <span aria-hidden className="absolute inset-y-0 left-0 bg-[hsl(var(--tomato)/0.18)]" style={{ width: `${o.percent}%` }} />
                                         )}
                                         <span className="relative flex items-baseline justify-between gap-3">
-                                            <span className={`min-w-0 break-words ${mine || (song && p.winnerIndex === i) ? "font-bold" : ""}`}>{mine ? "✓ " : ""}{song ? `${i === 0 ? "A" : "B"} · ` : ""}{o.text}{song && p.winnerIndex === i ? ` · ${t("songVoteNowPlaying")}` : ""}</span>
+                                            <span className={`min-w-0 break-words ${mine || (song && p.winnerIndex === i) ? "font-bold" : ""}`}>{mine ? "✓ " : ""}{song ? `${i === 0 ? "A" : "B"} · ` : ""}{o.text}{song && p.winnerIndex === i ? ` · ${t(p.id === latestClosedSongId ? "songVoteNowPlaying" : "songVotePlayed")}` : ""}</span>
                                             {o.percent !== null && <span className="shrink-0 text-sm">{o.percent}% · {o.votes}</span>}
                                         </span>
                                     </span>

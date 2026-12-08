@@ -1233,6 +1233,7 @@
       "songVotesShowAll": "Afficher les {count} votes de chanson",
       "songVotesShowFewer": "Afficher moins de votes de chanson",
       "songVoteNowPlaying": "en cours de lecture",
+      "songVotePlayed": "jouée",
       "songVoteResultsHidden": "Les résultats s'affichent à la fin du tour.",
       "songVoteOnlyInCall": "Seules les personnes dans l'appel peuvent voter.",
       "songVoteClosesIn": "Se termine dans {seconds} s",

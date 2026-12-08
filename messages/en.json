@@ -1233,6 +1233,7 @@
       "songVotesShowAll": "Show all {count} song votes",
       "songVotesShowFewer": "Show fewer song votes",
       "songVoteNowPlaying": "now playing",
+      "songVotePlayed": "played",
       "songVoteResultsHidden": "Results show when the round ends.",
       "songVoteOnlyInCall": "Only people in the call can vote.",
       "songVoteClosesIn": "Closes in {seconds}s",
