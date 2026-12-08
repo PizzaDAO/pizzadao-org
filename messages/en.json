@@ -1188,6 +1188,7 @@
       "kitchenError": "Couldn't post the kitchen link. Try again in a minute.",
       "kitchenEmpty": "No kitchen channel is set.",
       "gppDaysLeft": "{days, plural, one {# day} other {# days}} until the Global Pizza Party ({date})",
+      "gppToday": "The Global Pizza Party is today",
       "gppNow": "Now: {item} ({crew})",
       "gppNext": "Next: {item} ({crew}), {date}",
       "gppIncomplete": "{count, plural, one {# earlier item not marked complete} other {# earlier items not marked complete}}",

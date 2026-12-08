@@ -31,6 +31,12 @@ import { loadGppTimeline, type GppTimeline } from './gpp-timeline'
 /** The host checklist step the Global Pizza Party timeline line sits on. */
 export const GPP_STEP = /pizza party|\bgpp\b|timeline/i
 
+/** The one step that carries the line: prefer a "timeline" step, else the first pizza party / gpp step. */
+export function gppStepIndex(steps: ReadonlyArray<{ step: string }>): number {
+  const t = steps.findIndex((s) => /timeline/i.test(s.step))
+  return t >= 0 ? t : steps.findIndex((s) => GPP_STEP.test(s.step))
+}
+
 export interface PublicLive {
   /** The recorder session id: actions and cursors name the call they are for. */
   sessionId: string
@@ -267,7 +273,7 @@ export async function memberLiveView(
       const last = fresh.at(-1)
       const qa = filter ? await memberQaView(s.sessionId, { discordId: who.discordId, host: access.host }, filter, now).catch(() => ({ questions: [], polls: [] })) : { questions: [], polls: [] }
       const checklist = access.checklist ? hostChecklistFor(s.crewId, settings) : null
-      const gppTimeline = checklist?.some((st) => GPP_STEP.test(st.step))
+      const gppTimeline = checklist && gppStepIndex(checklist) >= 0
         ? await loadGppTimeline({ gppDate: settings.get('guide.gppDate'), sheetId: settings.get('calls.gppTimelineSheetId'), tab: settings.get('calls.gppTimelineTab') }, now).catch(() => null)
         : null
       return {

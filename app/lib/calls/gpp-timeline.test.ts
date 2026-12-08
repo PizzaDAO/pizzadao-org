@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
+import { parseGvizJson } from '@/app/lib/gviz-parser'
 import { daysBetween, daysUntilParty, loadGppTimeline, parseTimelineDate, parseTimelineRows, timelineStage, todayNewYork } from './gpp-timeline'
 
 const ROWS = [
@@ -107,5 +108,21 @@ describe('loadGppTimeline', () => {
   it('is null when both are missing', async () => {
     expect(await loadGppTimeline({ gppDate: '', sheetId: '', tab: '' }, now)).toBeNull()
     expect(await loadGppTimeline({ gppDate: '', sheetId: 'abc', tab: 'T' }, now, boom)).toBeNull()
+  })
+})
+
+describe('real GViz shape (date column has no header label)', () => {
+  const RAW = String.raw`/*O_o*/
+google.visualization.Query.setResponse({"version":"0.6","reqId":"0","status":"ok","table":{"cols":[{"id":"A","label":"","type":"date","pattern":"mmm\\u0022 \\u0022d\\u0022, \\u0022yyyy"},{"id":"B","label":"","type":"string"},{"id":"C","label":"","type":"string"},{"id":"D","label":"","type":"string"}],"rows":[{"c":[null,{"v":"days from Bitcoin Pizza Day"},null,{"v":null}]},{"c":[null,{"v":"Item"},{"v":"Crew"},{"v":"Status"}]},{"c":[{"v":"Date(2026,8,1)","f":"Sep 1, 2026"},{"v":"Start Global Sponsor Conversations"},{"v":"Biz Dev"},{"v":"Complete"}]},{"c":[{"v":"Date(2026,8,14)","f":"Sep 14, 2026"},{"v":"Reconnect with 2026 Partners"},null,{"v":"Pending"}]},{"c":[{"v":"Date(2026,11,5)","f":"Dec 5, 2026"},{"v":"2027 GPP Graphic Ready"},{"v":"Creative"},{"v":null}]},{"c":[{"v":"Date(2027,0,4)","f":"Jan 4, 2027"},{"v":"Start Regional Host Calls"},{"v":"Ops"},{"v":null}]}]}});`
+  const fetcher = (async () => parseGvizJson(RAW)) as never
+  const now = Date.UTC(2026, 11, 7, 17, 0, 0)
+  it('loads current, next and incomplete count', async () => {
+    const r = await loadGppTimeline({ gppDate: '2027-05-22', sheetId: 'abc', tab: 'T' }, now, fetcher)
+    expect(r?.current?.item).toBe('2027 GPP Graphic Ready')
+    expect(r?.next?.item).toBe('Start Regional Host Calls')
+    expect(r?.incompleteCount).toBe(2)
+  })
+  it('detects the date column without a hint', () => {
+    expect(parseTimelineRows([[null, 'Item', 'Crew', 'Status'], ['Date(2026,8,1)', 'X', 'Ops', '']]).map((i) => i.date)).toEqual(['2026-09-01'])
   })
 })

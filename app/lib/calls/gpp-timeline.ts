@@ -60,18 +60,26 @@ export function parseTimelineDate(raw: unknown): string | null {
  * sheet order). Finds the header row (a row naming Date and Item), so a "223,days from Bitcoin Pizza Day"
  * row above it is ignored. Rows without a parsable date or an item are skipped.
  */
-export function parseTimelineRows(rows: ReadonlyArray<ReadonlyArray<unknown>>): TimelineItem[] {
+export function parseTimelineRows(rows: ReadonlyArray<ReadonlyArray<unknown>>, dateColHint?: number): TimelineItem[] {
   const cell = (r: ReadonlyArray<unknown>, i: number) => (i >= 0 ? String(r[i] ?? '').trim() : '')
   let h = -1
   let cols = { date: -1, item: -1, crew: -1, status: -1 }
   for (let i = 0; i < rows.length && h < 0; i++) {
     const names = rows[i].map((c) => String(c ?? '').trim().toLowerCase())
-    const date = names.indexOf('date')
     const item = names.indexOf('item')
-    if (date >= 0 && item >= 0) {
-      h = i
-      cols = { date, item, crew: names.indexOf('crew'), status: names.indexOf('status') }
+    if (item < 0) continue
+    // The header may have no "Date" label (GViz types column A as a date and returns it blank).
+    let date = names.indexOf('date')
+    if (date < 0) {
+      if (dateColHint !== undefined && dateColHint >= 0 && dateColHint !== item) date = dateColHint
+      else {
+        const width = Math.max(...rows.slice(i + 1).map((r) => r.length), 0)
+        for (let c = 0; c < width && date < 0; c++) if (c !== item && rows.slice(i + 1).some((r) => parseTimelineDate(r[c]))) date = c
+      }
     }
+    if (date < 0) continue
+    h = i
+    cols = { date, item, crew: names.indexOf('crew'), status: names.indexOf('status') }
   }
   if (h < 0) return []
   const out: Array<TimelineItem & { idx: number }> = []
@@ -137,15 +145,21 @@ export async function loadGppTimeline(
   const partyDate = daysLeft === null ? null : opts.gppDate.trim()
   const sheetId = opts.sheetId.trim()
   let items: TimelineItem[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
   if (sheetId) {
     try {
       const data = await Promise.race([
         fetcher(sheetId, { tab: opts.tab.trim() || undefined, headers: 0 }, { revalidate: 300, tags: ['gpp-timeline'] }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), FETCH_TIMEOUT_MS)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), FETCH_TIMEOUT_MS)
+        }),
       ])
-      items = parseTimelineRows((data.table?.rows ?? []).map((r) => (r.c ?? []).map(cellText)))
+      const dateCol = (data.table?.cols ?? []).findIndex((c) => c.type === 'date' || c.type === 'datetime')
+      items = parseTimelineRows((data.table?.rows ?? []).map((r) => (r.c ?? []).map(cellText)), dateCol)
     } catch {
       items = []
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
   if (daysLeft === null && items.length === 0) return null

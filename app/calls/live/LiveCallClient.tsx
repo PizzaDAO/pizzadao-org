@@ -436,11 +436,12 @@ function HostChecklist({ sessionId, steps, closingSong, updatesButton, scheduleB
             )}
         </span>
     );
-    const gppStep = gppTimeline ? steps.findIndex((st) => /pizza party|\bgpp\b|timeline/i.test(st.step)) : -1;
+    const gppStep = gppTimeline ? (steps.findIndex((st) => /timeline/i.test(st.step)) >= 0 ? steps.findIndex((st) => /timeline/i.test(st.step)) : steps.findIndex((st) => /pizza party|\bgpp\b/i.test(st.step))) : -1;
     const fmtDate = (iso: string, long: boolean) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(locale, { year: "numeric", month: long ? "long" : "short", day: "numeric", timeZone: "UTC" });
     const gppControl = gppTimeline ? (
         <span className="mt-2 block text-sm text-foreground/70">
-            {gppTimeline.daysLeft !== null && gppTimeline.partyDate && <span className="block font-semibold">{t("gppDaysLeft", { days: gppTimeline.daysLeft, date: fmtDate(gppTimeline.partyDate, true) })}</span>}
+            {gppTimeline.daysLeft === 0 && <span className="block font-semibold">{t("gppToday")}</span>}
+            {gppTimeline.daysLeft !== null && gppTimeline.daysLeft > 0 && gppTimeline.partyDate && <span className="block font-semibold">{t("gppDaysLeft", { days: gppTimeline.daysLeft, date: fmtDate(gppTimeline.partyDate, true) })}</span>}
             {gppTimeline.current && <span className="block">{t("gppNow", { item: gppTimeline.current.item, crew: gppTimeline.current.crew || "-" })}</span>}
             {gppTimeline.next && <span className="block">{t("gppNext", { item: gppTimeline.next.item, crew: gppTimeline.next.crew || "-", date: fmtDate(gppTimeline.next.date, false) })}</span>}
             {gppTimeline.incompleteCount > 0 && <span className="block">{t("gppIncomplete", { count: gppTimeline.incompleteCount })}</span>}
