@@ -98,6 +98,12 @@ export default function TeamsPanel({ slug }: { slug: string }) {
             {t("logIn")}
           </Link>
         </p>
+      ) : !view.member ? (
+        <p className="m-0">
+          <Link href="/join" className={pillInk}>
+            {t("joinFirst")}
+          </Link>
+        </p>
       ) : !view.open ? (
         <p className="m-0">{t("closed")}</p>
       ) : (
@@ -183,7 +189,7 @@ export default function TeamsPanel({ slug }: { slug: string }) {
                     ))}
                   </div>
                 )}
-                {view.signedIn && view.open && (
+                {view.member && view.open && (
                   <div className="flex flex-wrap gap-2">
                     {mine ? (
                       <button type="button" disabled={busy} className={pillOutline} onClick={() => teamAction(team.id, "leave")}>
@@ -216,7 +222,7 @@ export default function TeamsPanel({ slug }: { slug: string }) {
         </ul>
       </div>
 
-      {view.signedIn && view.open && !onTeam && (
+      {view.member && view.open && !onTeam && (
         <div className={`${paperCard} p-5 grid gap-3`}>
           {!creating ? (
             <p className="m-0">

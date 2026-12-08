@@ -11,7 +11,7 @@ vi.mock('@/app/lib/auth-guards', async () => {
   const { NextResponse } = await import('next/server')
   return { requireSession: vi.fn(async () => (session.value ? { ok: true, session: session.value } : { ok: false, response: NextResponse.json({ error: 'Not authenticated' }, { status: 401 }) })) }
 })
-vi.mock('@/app/lib/member-utils', () => ({ findMemberIdByDiscordId: vi.fn(async (id: string) => `m-${id}`) }))
+vi.mock('@/app/lib/member-utils', () => ({ findMemberIdByDiscordId: vi.fn(async (id: string) => (id.startsWith('9') ? null : `m-${id}`)) }))
 vi.mock('@/app/lib/member-names', () => ({ memberNamesByDiscordId: vi.fn(async (ids: string[]) => new Map(ids.map((id) => [id, { name: `Name ${id.slice(0, 1)}`, memberId: `m-${id}` }]))) }))
 vi.mock('@/app/lib/rate-limit', () => ({ checkKeyedRateLimit: vi.fn(async () => ({ success: true, reset: 0 })), rateLimitResponse: vi.fn() }))
 const effect = vi.hoisted(() => vi.fn(async () => undefined))
@@ -57,6 +57,16 @@ describe('GET /api/hackathons/[slug]/teams', () => {
     expect(body.teams[0]).toEqual({ id: 'team00000000000001', name: 'Slice Squad', pitch: 'agents', open: false, lookingFor: ['designer'], status: 'FORMING', size: 1 })
     expect(body.looking).toBeUndefined()
     expect(JSON.stringify(body)).not.toMatch(/\d{18}/)
+  })
+
+  it('signed in without a member record: the logged-out view (no names, notes or profile links)', async () => {
+    session.value = { discordId: '999999999999999999' }
+    const body = await (await GET(new Request('http://x'), ctx)).json()
+    expect(body).toMatchObject({ signedIn: true, member: false })
+    expect(body.teams[0].members).toBeUndefined()
+    expect(body.looking).toBeUndefined()
+    expect(JSON.stringify(body)).not.toContain('Name ')
+    expect(JSON.stringify(body)).not.toContain('hi')
   })
 
   it('a member sees names but not Discord ids; the captain sees their own roster ids and requests', async () => {

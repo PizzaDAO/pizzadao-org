@@ -19,7 +19,7 @@ function makeDeps(over: Partial<HackathonActionDeps> = {}): HackathonActionDeps 
     rateLimit: vi.fn(async () => null),
     hackathon: vi.fn(async () => summary),
     upcoming: vi.fn(async () => [summary]),
-    setInterest: vi.fn(async () => ({ ok: true as const, lookingForTeam: false })),
+    setInterest: vi.fn(async () => ({ ok: true as const, lookingForTeam: false, effect: { hackathonId: H } })),
     createTeam: vi.fn(async () => ({ ok: true as const, teamId: T, effect })),
     joinTeam: vi.fn(async () => ({ ok: true as const, status: 'ACTIVE' as const, teamName: 'Slice Squad', effect })),
     leaveTeam: vi.fn(async () => ({ ok: true as const, teamName: 'Slice Squad', withdrawn: false, newCaptain: null, effect: { hackathonId: H, teamId: T, remove: [U] } })),
@@ -57,7 +57,7 @@ describe('buildHackathonReply', () => {
   })
 
   it("I'm in and Looking for a team call the shared service; looking shows Join buttons", async () => {
-    const d = makeDeps({ setInterest: vi.fn(async () => ({ ok: true as const, lookingForTeam: true })) })
+    const d = makeDeps({ setInterest: vi.fn(async () => ({ ok: true as const, lookingForTeam: true, effect: { hackathonId: H } })) })
     const r = await buildHackathonReply(job({ kind: 'interest', hackathonId: H, looking: true }), d)
     expect(d.setInterest).toHaveBeenCalledWith(H, U, true)
     expect(text(r)).toMatch(/looking for a team/)

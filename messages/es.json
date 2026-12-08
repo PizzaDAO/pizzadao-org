@@ -3281,7 +3281,8 @@
         "pm": "Producto",
         "marketing": "Marketing",
         "any": "Un poco de todo"
-      }
+      },
+      "joinFirst": "Únete primero a PizzaDAO para formar parte de un equipo"
     }
   }
 }

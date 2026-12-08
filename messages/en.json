@@ -3281,7 +3281,8 @@
         "pm": "Product",
         "marketing": "Marketing",
         "any": "Anything"
-      }
+      },
+      "joinFirst": "Join PizzaDAO first to take part in a team"
     }
   }
 }

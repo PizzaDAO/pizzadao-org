@@ -30,6 +30,7 @@ beforeEach(() => {
   p.hackathonTeamMember.findFirst.mockResolvedValue(null)
   p.hackathonTeamMember.findUnique.mockResolvedValue(null)
   p.hackathonTeamMember.count.mockResolvedValue(1)
+  p.hackathonTeamMember.create.mockResolvedValue({})
   p.hackathonTeam.findUnique.mockResolvedValue(team())
   p.hackathonTeam.create.mockResolvedValue({ id: T })
   p.hackathonEvent.create.mockResolvedValue({})
@@ -66,7 +67,7 @@ describe('switches and membership', () => {
 describe('interest', () => {
   it("records I'm in / looking for a team with clean skills and an audit event", async () => {
     const r = await setInterest(H, A, { lookingForTeam: true, skills: ['builder', 'hacker', 'pm', 'pm'], note: '  rust  dev ' }, 'discord')
-    expect(r).toEqual({ ok: true, lookingForTeam: true })
+    expect(r).toMatchObject({ ok: true, lookingForTeam: true })
     const arg = p.hackathonInterest.upsert.mock.calls[0][0]
     expect(arg.create).toMatchObject({ hackathonId: H, discordId: A, lookingForTeam: true, skills: ['builder', 'pm'], note: 'rust dev' })
     expect(p.hackathonEvent.create.mock.calls[0][0].data).toMatchObject({ kind: 'interest', via: 'discord', actor: A })
@@ -74,7 +75,7 @@ describe('interest', () => {
 
   it('a member already on a team is never listed as looking for one', async () => {
     p.hackathonTeamMember.findFirst.mockResolvedValue({ teamId: T })
-    expect(await setInterest(H, A, { lookingForTeam: true }, 'web')).toEqual({ ok: true, lookingForTeam: false })
+    expect(await setInterest(H, A, { lookingForTeam: true }, 'web')).toMatchObject({ ok: true, lookingForTeam: false })
   })
 
   it('cleanSkills keeps only the fixed list', () => {
@@ -187,6 +188,7 @@ describe('requests', () => {
 describe('leaveTeam', () => {
   it('a member leaves and is removed from the thread', async () => {
     p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
+    p.hackathonTeamMember.findFirst.mockResolvedValue({ discordId: A })
     const r = await leaveTeam(T, B, 'web')
     expect(r).toMatchObject({ ok: true, withdrawn: false, newCaptain: null, effect: { remove: [B] } })
     expect(p.hackathonTeamMember.update.mock.calls[0][0].data).toMatchObject({ status: 'LEFT' })
@@ -204,7 +206,6 @@ describe('leaveTeam', () => {
   it('the last member leaving withdraws the team and lapses pending requests', async () => {
     p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
     p.hackathonTeamMember.findFirst.mockResolvedValue(null)
-    p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: C }])
     const r = await leaveTeam(T, A, 'web')
     expect(r).toMatchObject({ ok: true, withdrawn: true })
     expect(p.hackathonTeam.update).toHaveBeenCalledWith({ where: { id: T }, data: { status: 'WITHDRAWN' } })
@@ -239,5 +240,71 @@ describe('teamCounts', () => {
     p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }, { discordId: B }])
     p.hackathonInterest.findMany.mockResolvedValue([{ discordId: B }, { discordId: C }])
     expect(await teamCounts(H)).toEqual({ teams: 2, hackers: 3 })
+  })
+})
+
+// The pre-lock read can be stale: every decision is made on the row re-read after the lock
+// (lockTeam's findUnique is the second hackathonTeam.findUnique of a call).
+describe('decisions on the locked row (concurrent changes)', () => {
+  it('a join loses to a withdraw or submit that committed first', async () => {
+    for (const status of ['WITHDRAWN', 'SUBMITTED']) {
+      p.hackathonTeam.findUnique.mockResolvedValueOnce(team()).mockResolvedValueOnce(team({ status }))
+      expect(await joinTeam(T, B, 'web')).toMatchObject({ ok: false, status: 409 })
+    }
+    expect(p.hackathonTeamMember.create).not.toHaveBeenCalled()
+  })
+
+  it('a join honours a just-changed open flag (becomes a request)', async () => {
+    p.hackathonTeam.findUnique.mockResolvedValueOnce(team({ open: true })).mockResolvedValueOnce(team({ open: false }))
+    expect(await joinTeam(T, B, 'web')).toMatchObject({ ok: true, status: 'REQUESTED', effect: { requestFrom: B } })
+    expect(p.hackathonTeamMember.create.mock.calls[0][0].data.status).toBe('REQUESTED')
+  })
+
+  it('an old captain cannot answer requests or act after a hand-over', async () => {
+    p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'REQUESTED' })
+    p.hackathonTeam.findUnique.mockResolvedValueOnce(team()).mockResolvedValueOnce(team({ captainDiscordId: B }))
+    expect(await respondToRequest(T, A, C, true, 'web')).toMatchObject({ ok: false, status: 403 })
+    p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
+    for (const action of [{ kind: 'remove' as const, discordId: C }, { kind: 'transfer' as const, discordId: C }, { kind: 'withdraw' as const }, { kind: 'settings' as const, open: false }]) {
+      p.hackathonTeam.findUnique.mockResolvedValueOnce(team()).mockResolvedValueOnce(team({ captainDiscordId: B }))
+      expect(await captainAction(T, A, action, 'web')).toMatchObject({ ok: false, status: 403 })
+    }
+    expect(p.hackathonTeamMember.update).not.toHaveBeenCalled()
+    expect(p.hackathonTeam.update).not.toHaveBeenCalled()
+  })
+
+  it('a member who became captain meanwhile hands over when leaving (never a LEFT captain)', async () => {
+    p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
+    p.hackathonTeamMember.findFirst.mockResolvedValue({ discordId: C })
+    p.hackathonTeam.findUnique.mockResolvedValueOnce(team({ captainDiscordId: A })).mockResolvedValueOnce(team({ captainDiscordId: B }))
+    const r = await leaveTeam(T, B, 'web')
+    expect(r).toMatchObject({ ok: true, newCaptain: C, withdrawn: false })
+    expect(p.hackathonTeam.update).toHaveBeenCalledWith({ where: { id: T }, data: { captainDiscordId: C } })
+  })
+
+  it('captain and last member leaving together: whoever goes second withdraws the team', async () => {
+    // The captain already left (hand-over made B captain); now B leaves with nobody else active.
+    p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
+    p.hackathonTeamMember.findFirst.mockResolvedValue(null)
+    p.hackathonTeam.findUnique.mockResolvedValueOnce(team({ captainDiscordId: A })).mockResolvedValueOnce(team({ captainDiscordId: B }))
+    expect(await leaveTeam(T, B, 'web')).toMatchObject({ ok: true, withdrawn: true })
+    // Even a non-captain who turns out to be the last seat withdraws it (no team without members).
+    p.hackathonTeam.findUnique.mockResolvedValue(team({ captainDiscordId: A }))
+    expect(await leaveTeam(T, C, 'web')).toMatchObject({ ok: true, withdrawn: true })
+    expect(p.hackathonTeam.update).toHaveBeenCalledWith({ where: { id: T }, data: { status: 'WITHDRAWN' } })
+  })
+
+  it('a leave after the team submitted (seen only after the lock) is refused', async () => {
+    p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
+    p.hackathonTeam.findUnique.mockResolvedValueOnce(team()).mockResolvedValueOnce(team({ status: 'SUBMITTED' }))
+    expect(await leaveTeam(T, B, 'web')).toMatchObject({ ok: false, status: 409 })
+    expect(p.hackathonTeamMember.update).not.toHaveBeenCalled()
+  })
+
+  it('interest changes return an effect that refreshes the post counts', async () => {
+    expect(await setInterest(H, A, {}, 'web')).toMatchObject({ ok: true, effect: { hackathonId: H } })
+    p.hackathonInterest.deleteMany.mockResolvedValue({ count: 1 })
+    const { removeInterest } = await import('./teams')
+    expect(await removeInterest(H, A, 'web')).toMatchObject({ ok: true, effect: { hackathonId: H } })
   })
 })

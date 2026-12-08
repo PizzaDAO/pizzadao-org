@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireSession } from '@/app/lib/auth-guards'
 import { internalError } from '@/app/lib/errors/error-response'
 import { removeInterest, setInterest } from '@/app/lib/hackathons/teams'
-import { hackathonBySlug, teamRateLimit } from '@/app/lib/hackathons/team-web'
+import { hackathonBySlug, scheduleTeamEffect, teamRateLimit } from '@/app/lib/hackathons/team-web'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -28,6 +28,7 @@ export async function POST(req: Request, ctx: Ctx) {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
     const r = await setInterest(r0.hackathonId, r0.discordId, { lookingForTeam: body.lookingForTeam !== false, skills: body.skills, note: body.note }, 'web')
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+    scheduleTeamEffect(r.effect)
     return NextResponse.json({ ok: true, lookingForTeam: r.lookingForTeam })
   } catch (e) {
     return internalError(e, 'hackathon-interest', 'Could not save that')
@@ -41,6 +42,7 @@ export async function DELETE(_req: Request, ctx: Ctx) {
     if ('response' in r0) return r0.response
     const r = await removeInterest(r0.hackathonId, r0.discordId, 'web')
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+    scheduleTeamEffect(r.effect)
     return NextResponse.json({ ok: true })
   } catch (e) {
     return internalError(e, 'hackathon-interest', 'Could not save that')

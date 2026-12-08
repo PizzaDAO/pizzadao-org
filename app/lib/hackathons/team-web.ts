@@ -1,12 +1,13 @@
 /**
  * The website side of hackathon teams: what /hackathons/<slug> shows about teams and who is looking, and the
- * small helpers the team routes share. Privacy: logged out, only team names, pitches and counts; logged in,
- * member names (with profile links) and the members looking for a team; a team's captain also sees the Discord
+ * small helpers the team routes share. Privacy: logged out (or signed in without a member record), only team
+ * names, pitches and counts; registered members also see member names (with profile links) and the members looking for a team; a team's captain also sees the Discord
  * ids of their own roster and requests (to act on them). Nothing else leaves through here.
  */
 import { after, NextResponse } from 'next/server'
 import { prisma } from '@/app/lib/db'
 import { memberNamesByDiscordId } from '@/app/lib/member-names'
+import { findMemberIdByDiscordId } from '@/app/lib/member-utils'
 import { checkKeyedRateLimit, rateLimitResponse } from '@/app/lib/rate-limit'
 import { publicHackathonWhere, isUpcoming } from './view'
 import { listTeams, myTeamOn, type TeamEffect } from './teams'
@@ -62,6 +63,8 @@ export interface TeamCard {
 export interface TeamsView {
   open: boolean
   signedIn: boolean
+  /** Signed in AND a registered PizzaDAO member: only then are people shown (and can act). */
+  member: boolean
   cap: number | null
   teams: TeamCard[]
   /** Logged in only: members who said they are looking for a team. */
@@ -74,8 +77,11 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null)
 export async function teamsView(h: { id: string; teamMax: number | null; startsAt: Date | null; endsAt: Date | null; submissionEndsAt: Date | null }, viewer: string | null, now = new Date()): Promise<TeamsView> {
   const teams = await listTeams(h.id)
   const open = isUpcoming({ startsAt: iso(h.startsAt), endsAt: iso(h.endsAt), submissionEndsAt: iso(h.submissionEndsAt) }, now)
-  const base = { open, signedIn: !!viewer, cap: h.teamMax }
-  if (!viewer) {
+  // Names, profile links and "looking for a team" notes are for registered members only: a session without a
+  // member record (not onboarded yet) gets the logged-out view.
+  const member = !!viewer && !!(await findMemberIdByDiscordId(viewer).catch(() => null))
+  const base = { open, signedIn: !!viewer, member, cap: h.teamMax }
+  if (!viewer || !member) {
     return { ...base, teams: teams.map((t) => ({ id: t.id, name: t.name, pitch: t.pitch, open: t.open, lookingFor: t.lookingFor, status: t.status, size: t.members.filter((m) => m.status === 'ACTIVE').length })) }
   }
   const [interests, mine, myInterest] = await Promise.all([

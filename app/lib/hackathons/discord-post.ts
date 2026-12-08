@@ -13,7 +13,9 @@
  *
  * Teams (P4): while hackathons.enabled and hackathons.teamsEnabled are on, the post also carries the `hk:`
  * buttons (I'm in, Looking for a team, Start a team, See teams; ./app/lib/discord-interactions/hackathon.ts)
- * and a "N teams, M hackers" line. Turning teams on or a roster change edits the post (hash-gated).
+ * and a "N teams, M hackers" line. The post is re-rendered (hash-gated) on the next refresh: any roster or
+ * interest change, or an admin edit. So after turning teams on, a posted hackathon gets its buttons at its next
+ * refresh, not at the moment the switch flips.
  */
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
@@ -126,6 +128,8 @@ export interface PostDeps {
 }
 
 const CAP_LOCK = 60431
+/** Advisory lock class for post refreshes (second key: hashtext of the hackathon id). */
+const REFRESH_LOCK = 60433
 
 type Tx = Pick<typeof prisma, 'hackathon' | 'hackathonEvent'>
 
@@ -272,23 +276,34 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
  */
 export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): Promise<{ edited: boolean; reason?: string }> {
   const env = deps.env ?? process.env
-  const h = await prisma.hackathon.findUnique({ where: { id } })
-  if (!h || !h.postMessageId || !h.postChannelId || h.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
+  const pre = await prisma.hackathon.findUnique({ where: { id }, select: { postMessageId: true, postChannelId: true, status: true } })
+  if (!pre || !pre.postMessageId || !pre.postChannelId || pre.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
   const settings = await loadSettings()
   if (settings.readFailed || env.VERCEL_ENV !== 'production' || !resolveToggle('hackathons.postEnabled', settings, env) || !env.DISCORD_BOT_TOKEN) return { edited: false, reason: 'posting_off' }
-  // The roles the post actually went out with (the weekly cap may have removed some): an edit never adds them back.
-  const posted = await prisma.hackathonEvent.findFirst({ where: { hackathonId: id, kind: 'posted' }, orderBy: { at: 'desc' }, select: { data: true } })
-  const sent = (posted?.data as { roles?: unknown } | null)?.roles
-  const roles = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : []
-  const rendered = renderHackathonPost(h, roles, SITE_URL, await postTeamInfo(id, settings, env))
-  if (rendered.hash === h.postHash) return { edited: false, reason: 'unchanged' }
-  try {
-    await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken: env.DISCORD_BOT_TOKEN }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
-    await prisma.hackathon.update({ where: { id }, data: { postHash: rendered.hash } })
-    return { edited: true }
-  } catch (e) {
-    return { edited: false, reason: e instanceof Error ? e.message.slice(0, 120) : 'edit_failed' }
-  }
+  const token = env.DISCORD_BOT_TOKEN
+  // One refresh per hackathon at a time (a per-hackathon advisory lock): each one reads the counts and the
+  // stored hash after the previous one finished, so an older count can never overwrite a newer one.
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REFRESH_LOCK}, hashtext(${id}))`
+      const h = await tx.hackathon.findUnique({ where: { id } })
+      if (!h || !h.postMessageId || !h.postChannelId || h.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
+      // The roles the post actually went out with (the weekly cap may have removed some): an edit never adds them back.
+      const posted = await tx.hackathonEvent.findFirst({ where: { hackathonId: id, kind: 'posted' }, orderBy: { at: 'desc' }, select: { data: true } })
+      const sent = (posted?.data as { roles?: unknown } | null)?.roles
+      const roles = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : []
+      const rendered = renderHackathonPost(h, roles, SITE_URL, await postTeamInfo(id, settings, env))
+      if (rendered.hash === h.postHash) return { edited: false, reason: 'unchanged' }
+      try {
+        await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken: token }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
+        await tx.hackathon.update({ where: { id }, data: { postHash: rendered.hash } })
+        return { edited: true }
+      } catch (e) {
+        return { edited: false, reason: e instanceof Error ? e.message.slice(0, 120) : 'edit_failed' }
+      }
+    },
+    { timeout: 30_000, maxWait: 30_000 },
+  )
 }
 
 /** A person checked Discord after an uncertain failure: record the message that did go out, or clear the flag to try again. */

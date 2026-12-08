@@ -97,6 +97,29 @@ async function audit(team: { id: string; hackathonId: string }, kind: string, da
   await prisma.hackathonEvent.create({ data: { hackathonId: team.hackathonId, teamId: team.id, actor: 'system:team-thread', kind, via: 'discord', data: data as never } })
 }
 
+/**
+ * After the thread is stored, bring it in line with the roster as it is NOW: people who joined while the thread
+ * was being opened (their own sync found no thread yet, or the claim busy) are added, people who left are removed.
+ * Joins after the thread id is stored add themselves, so nobody falls between the two.
+ */
+async function reconcileRoster(teamId: string, threadId: string, added: string[], token: string, deps: ThreadDeps): Promise<string[]> {
+  const now = await prisma.hackathonTeamMember.findMany({ where: { teamId, status: 'ACTIVE' }, select: { discordId: true } })
+  const active = new Set(now.map((m) => m.discordId))
+  const opts = { fetchImpl: deps.fetchImpl, botToken: token }
+  const failed: string[] = []
+  for (const id of active) {
+    if (added.includes(id)) continue
+    const r = await addThreadMember(threadId, id, opts)
+    if (!r.ok) failed.push(`add ${id}: ${r.reason}`)
+  }
+  for (const id of added) {
+    if (active.has(id)) continue
+    const r = await removeThreadMember(threadId, id, opts)
+    if (!r.ok) failed.push(`remove ${id}: ${r.reason}`)
+  }
+  return failed
+}
+
 /** Open the team's private thread with every active member in it. Claimed; uncertain outcomes stop for a person. */
 async function createTeamThread(team: TeamForThread, live: { channelId: string; token: string }, deps: ThreadDeps): Promise<ThreadState> {
   const now = deps.now ?? new Date()
@@ -122,7 +145,8 @@ async function createTeamThread(team: TeamForThread, live: { channelId: string; 
   if (r.ok) {
     await prisma.hackathonTeam.update({ where: { id: team.id }, data: { threadId: r.threadId, threadChannelId: live.channelId, threadClaimedAt: null, threadError: null } })
     await audit(team, 'thread_created', { threadId: r.threadId, members: userIds.length })
-    return { state: 'ok', threadId: r.threadId, created: true }
+    const failed = await reconcileRoster(team.id, r.threadId, userIds, live.token, deps)
+    return { state: 'ok', threadId: r.threadId, created: true, ...(failed.length ? { failed } : {}) }
   }
   if (r.threadId) {
     // The thread exists (adding someone or the intro failed): keep it, so later changes sync into it.
@@ -211,8 +235,8 @@ export async function postJoinRequest(teamId: string, discordId: string, deps: T
 /** Everything a roster change sets off on Discord. Never throws. */
 export async function runTeamEffect(effect: TeamEffect, deps: ThreadDeps = {}): Promise<void> {
   try {
-    if (effect.add?.length || effect.remove?.length) await syncTeamThread(effect.teamId, { add: effect.add, remove: effect.remove }, deps)
-    if (effect.requestFrom) await postJoinRequest(effect.teamId, effect.requestFrom, deps)
+    if (effect.teamId && (effect.add?.length || effect.remove?.length)) await syncTeamThread(effect.teamId, { add: effect.add, remove: effect.remove }, deps)
+    if (effect.teamId && effect.requestFrom) await postJoinRequest(effect.teamId, effect.requestFrom, deps)
     // The post shows the team count: hash-gated, so it is only edited when the text changed.
     await refreshPostedHackathon(effect.hackathonId, { fetchImpl: deps.fetchImpl, env: deps.env })
   } catch (e) {

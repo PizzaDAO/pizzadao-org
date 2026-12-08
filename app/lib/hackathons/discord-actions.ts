@@ -31,7 +31,7 @@ export interface HackathonActionDeps {
   /** An approved hackathon by id (null if not public). */
   hackathon: (id: string) => Promise<HackathonSummary | null>
   upcoming: () => Promise<HackathonSummary[]>
-  setInterest: (hackathonId: string, discordId: string, looking: boolean) => Promise<ServiceResult<{ lookingForTeam: boolean }>>
+  setInterest: (hackathonId: string, discordId: string, looking: boolean) => Promise<ServiceResult<{ lookingForTeam: boolean; effect: TeamEffect }>>
   createTeam: (hackathonId: string, discordId: string, input: { name: string; pitch: string | null }) => Promise<ServiceResult<{ teamId: string; effect: TeamEffect }>>
   joinTeam: (teamId: string, discordId: string) => Promise<ServiceResult<{ status: 'ACTIVE' | 'REQUESTED'; teamName: string; effect: TeamEffect }>>
   leaveTeam: (teamId: string, discordId: string) => Promise<ServiceResult<{ teamName: string; withdrawn: boolean; newCaptain: string | null; effect: TeamEffect }>>
@@ -113,10 +113,10 @@ export async function buildHackathonReply(job: HackathonJob, deps: HackathonActi
       if (r.lookingForTeam) {
         const teams = await deps.listTeams(h.id)
         const body = `Teams can find you on [the hackathon page](<${pageUrl(deps.appUrl, h.slug)}>).${teams.length ? ' Or join one now:' : ' No teams yet: start one with **Start a team**.'}`
-        return { reply: { embed: makeEmbed('success', `You're looking for a team for ${esc(h.title)}.`, body, { author }), components: teamListComponents(teams, mine?.teamId ?? null) } }
+        return { reply: { embed: makeEmbed('success', `You're looking for a team for ${esc(h.title)}.`, body, { author }), components: teamListComponents(teams, mine?.teamId ?? null) }, effect: r.effect }
       }
       const body = mine ? 'You are already on a team, so you are not listed as looking for one.' : `Looking for teammates? Press **Looking for a team** or **See teams**.`
-      return { reply: { embed: makeEmbed('success', `You're in for ${esc(h.title)}! 🍕`, body, { author }) } }
+      return { reply: { embed: makeEmbed('success', `You're in for ${esc(h.title)}! 🍕`, body, { author }) }, effect: r.effect }
     }
     case 'teams': {
       const h = await deps.hackathon(action.hackathonId)

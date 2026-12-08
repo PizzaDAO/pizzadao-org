@@ -45,6 +45,8 @@ beforeEach(() => {
   p.hackathonTeam.update.mockResolvedValue({})
   p.hackathonEvent.create.mockResolvedValue({})
   createPrivateThread.mockResolvedValue({ ok: true, threadId: '777777777777777777' })
+  // The roster read after the thread is stored: unchanged by default.
+  p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }, { discordId: B }])
 })
 
 describe('gates: nothing reaches Discord unless everything is on', () => {
@@ -68,12 +70,22 @@ describe('creating the team thread', () => {
   it('claims, opens a private thread with every active member, and stores it', async () => {
     const r = await syncTeamThread(T, { add: [A] }, { env: prod })
     expect(r).toEqual({ state: 'ok', threadId: '777777777777777777', created: true })
+    expect(threads.addThreadMember).not.toHaveBeenCalled()
     const [input, opts] = createPrivateThread.mock.calls[0]
     expect(input).toMatchObject({ channelId: '555555555555555555', name: '🍕 Slice Squad · Pizza Hack', userIds: [A, B] })
     expect(input.content).toContain('Checklist')
     expect(opts.botToken).toBe('tok')
     expect(p.hackathonTeam.update.mock.calls[0][0].data).toMatchObject({ threadId: '777777777777777777', threadChannelId: '555555555555555555', threadClaimedAt: null })
     expect(p.hackathonEvent.create.mock.calls[0][0].data.kind).toBe('thread_created')
+  })
+
+  it('after creating, adds people who joined meanwhile and removes people who left', async () => {
+    const C = '333333333333333333'
+    p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }, { discordId: C }])
+    const r = await syncTeamThread(T, { add: [A] }, { env: prod })
+    expect(r).toMatchObject({ state: 'ok', created: true })
+    expect(threads.addThreadMember.mock.calls).toEqual([['777777777777777777', C, expect.objectContaining({ botToken: 'tok' })]])
+    expect(threads.removeThreadMember.mock.calls).toEqual([['777777777777777777', B, expect.objectContaining({ botToken: 'tok' })]])
   })
 
   it('an uncertain earlier attempt is never retried blindly', async () => {
