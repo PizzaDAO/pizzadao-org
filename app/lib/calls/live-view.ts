@@ -27,6 +27,16 @@ import { updatesEnabled } from '@/app/lib/call-updates/run'
 import { resolveToggle } from '@/app/lib/settings/toggles'
 import { xAmplifyFor } from './x-intent'
 import { parseWallets } from '@/app/lib/treasury/config'
+import { loadGppTimeline, type GppTimeline } from './gpp-timeline'
+
+/** The host checklist step the Global Pizza Party timeline line sits on. */
+export const GPP_STEP = /pizza party|\bgpp\b|timeline/i
+
+/** The one step that carries the line: prefer a "timeline" step, else the first pizza party / gpp step. */
+export function gppStepIndex(steps: ReadonlyArray<{ step: string }>): number {
+  const t = steps.findIndex((s) => /timeline/i.test(s.step))
+  return t >= 0 ? t : steps.findIndex((s) => GPP_STEP.test(s.step))
+}
 
 export interface PublicLive {
   /** The recorder session id: actions and cursors name the call they are for. */
@@ -120,6 +130,8 @@ export interface MemberCall extends PublicLive {
   xAmplify: { text: string; post: string; repost: string | null } | null
   /** Hosts with a checklist, when the kitchen button is on and a kitchen channel is set: shows "post the kitchen link in the call chat". */
   kitchenButton: boolean
+  /** Hosts with a checklist that has a pizza party / timeline step: days left and the timeline stage; else null. */
+  gppTimeline: GppTimeline | null
   /** Hosts with a checklist, when the public /treasury page exists (switch on and wallets listed): shows the treasury link. */
   treasuryButton: boolean
 }
@@ -263,6 +275,10 @@ export async function memberLiveView(
       // The cursor moves to the newest item read (by time, then id); without new items it stays.
       const last = fresh.at(-1)
       const qa = filter ? await memberQaView(s.sessionId, { discordId: who.discordId, host: access.host }, filter, now).catch(() => ({ questions: [], polls: [] })) : { questions: [], polls: [] }
+      const checklist = access.checklist ? hostChecklistFor(s.crewId, settings) : null
+      const gppTimeline = checklist && gppStepIndex(checklist) >= 0
+        ? await loadGppTimeline({ gppDate: settings.get('guide.gppDate'), sheetId: settings.get('calls.gppTimelineSheetId'), tab: settings.get('calls.gppTimelineTab') }, now).catch(() => null)
+        : null
       return {
         ...publicFields(s, settings, excluded),
         present: sh.present,
@@ -279,6 +295,7 @@ export async function memberLiveView(
         scheduleButton: access.host && !!hostChecklistFor(s.crewId, settings) && updatesEnabled(settings, process.env) && resolveToggle('calls.updatesScheduleChatEnabled', settings, process.env),
         xAmplify: access.host && !!hostChecklistFor(s.crewId, settings) && resolveToggle('calls.xIntentButtonsEnabled', settings, process.env) ? xAmplifyFor(s, settings) : null,
         kitchenButton: access.host && !!hostChecklistFor(s.crewId, settings) && !!s.channelId && resolveToggle('calls.kitchenButtonEnabled', settings, process.env) && !!settings.get('calls.kitchenChannelId'),
+        gppTimeline,
         treasuryButton: access.host && !!hostChecklistFor(s.crewId, settings) && resolveToggle('treasury.publicEnabled', settings) && parseWallets(settings.get('treasury.wallets')).items.length > 0,
       }
     }),
