@@ -761,13 +761,20 @@ function ItemsSection({ items, locked }: { items: LiveItemView[]; locked: number
 function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: string; polls: PollView[]; isHost: boolean; onChanged: () => void }) {
     const t = useTranslations("callsPage.live");
     const { run, error, busy } = useAction(sessionId, onChanged);
+    const [showAllSongs, setShowAllSongs] = useState(false);
     if (polls.length === 0 && !isHost) return null;
+    // Song rounds arrive oldest first: by default keep the open round and the 2 most recent closed ones.
+    const songRounds = polls.filter((x) => x.kind === "song");
+    const keptSongs = new Set([...songRounds.filter((x) => x.status === "open"), ...songRounds.filter((x) => x.status !== "open").slice(-2)].map((x) => x.id));
+    const latestClosedSongId = songRounds.filter((x) => x.status === "closed").at(-1)?.id;
+    const hasMoreSongs = songRounds.length > keptSongs.size;
+    const shown = showAllSongs ? polls : polls.filter((x) => x.kind !== "song" || keptSongs.has(x.id));
     return (
         <Section title={t("pollsTitle")}>
             {error && <p role="alert" className="mt-0 mb-3 text-sm text-tomato-readable">{error}</p>}
             {polls.length === 0 && <p className="m-0 mb-3 text-foreground/70">{t("pollsEmpty")}</p>}
             <div className="grid gap-4">
-                {polls.map((p) => {
+                {shown.map((p) => {
                     const song = p.kind === "song";
                     return (
                     <div key={p.id} className="min-w-0 rounded-[var(--radius)] border border-[hsl(var(--rule-warm)/0.55)] p-4">
@@ -789,7 +796,7 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
                                             <span aria-hidden className="absolute inset-y-0 left-0 bg-[hsl(var(--tomato)/0.18)]" style={{ width: `${o.percent}%` }} />
                                         )}
                                         <span className="relative flex items-baseline justify-between gap-3">
-                                            <span className={`min-w-0 break-words ${mine || (song && p.winnerIndex === i) ? "font-bold" : ""}`}>{mine ? "✓ " : ""}{song ? `${i === 0 ? "A" : "B"} · ` : ""}{o.text}{song && p.winnerIndex === i ? ` · ${t("songVoteNowPlaying")}` : ""}</span>
+                                            <span className={`min-w-0 break-words ${mine || (song && p.winnerIndex === i) ? "font-bold" : ""}`}>{mine ? "✓ " : ""}{song ? `${i === 0 ? "A" : "B"} · ` : ""}{o.text}{song && p.winnerIndex === i ? ` · ${t(p.id === latestClosedSongId ? "songVoteNowPlaying" : "songVotePlayed")}` : ""}</span>
                                             {o.percent !== null && <span className="shrink-0 text-sm">{o.percent}% · {o.votes}</span>}
                                         </span>
                                     </span>
@@ -827,6 +834,11 @@ function PollsSection({ sessionId, polls, isHost, onChanged }: { sessionId: stri
                     );
                 })}
             </div>
+            {hasMoreSongs && (
+                <button type="button" className={`${smallBtn} mt-4`} aria-expanded={showAllSongs} onClick={() => setShowAllSongs((v) => !v)}>
+                    {showAllSongs ? t("songVotesShowFewer") : t("songVotesShowAll", { count: songRounds.length })}
+                </button>
+            )}
             {isHost && <NewPoll run={run} busy={busy} />}
         </Section>
     );

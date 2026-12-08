@@ -28,7 +28,7 @@ export const MAX_POLL_OPTION_CHARS = 80
 export const MIN_POLL_OPTIONS = 2
 export const MAX_POLL_OPTIONS = 6
 const MAX_QUESTIONS_SHOWN = 150
-const MAX_SONG_ROUNDS_SHOWN = 3
+const MAX_SONG_ROUNDS_SHOWN = 60
 /** The session-wide view is rebuilt at most this often per instance. */
 export const SHARED_VIEW_TTL_MS = 3_000
 
@@ -449,7 +449,7 @@ export async function memberQaView(
 export interface PublishedQa {
   answered: Array<{ id: string; text: string; votes: number; author: PersonRef | null }>
   unanswered: Array<{ id: string; text: string; votes: number; author: PersonRef | null }>
-  polls: Array<{ id: string; question: string; options: Array<{ text: string; votes: number; percent: number }>; total: number }>
+  polls: Array<{ id: string; question: string; options: Array<{ text: string; votes: number; percent: number }>; total: number; kind: 'general' | 'song'; winnerIndex: number | null }>
 }
 
 /**
@@ -458,10 +458,14 @@ export interface PublishedQa {
  */
 export async function publishedQa(sessionId: string, redactedIds: readonly string[] = [], filter: PostFilter): Promise<PublishedQa> {
   const hidden = new Set(redactedIds)
-  const [qs, polls] = await Promise.all([
+  const [qs, generalPolls, songPolls] = await Promise.all([
     prisma.callLiveQuestion.findMany({ where: { sessionId, hidden: false }, include: { votes: { select: { voterId: true } } }, take: 300 }),
     prisma.callLivePoll.findMany({ where: { sessionId, kind: 'general', status: { not: 'draft' } }, orderBy: { createdAt: 'asc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: 20 }),
+    // Closed song rounds (oldest first) go on the recorded page too; fetched on their own so they never push out host polls.
+    prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song', status: 'closed' }, orderBy: { createdAt: 'desc' }, include: { votes: { select: { voterId: true, optionIndex: true } } }, take: MAX_SONG_ROUNDS_SHOWN }),
   ])
+  // Song rounds are created by the music bot, so the redacted-speaker filter on poll creators only applies to host polls.
+  const polls = [...generalPolls.filter((p) => !hidden.has(p.createdBy)), ...[...songPolls].reverse()]
   const visibleQs = qs.filter((q) => !hidden.has(q.authorId) && !mentionsBlockedTerm(q.text, filter))
   const members = await resolveMemberIds(visibleQs.filter((q) => !q.anonymous).map((q) => q.authorId))
   const rows = visibleQs
@@ -479,7 +483,6 @@ export async function publishedQa(sessionId: string, redactedIds: readonly strin
     answered: rows.filter((r) => r.answered).map(strip),
     unanswered: rows.filter((r) => !r.answered).map(strip),
     polls: polls
-      .filter((p) => !hidden.has(p.createdBy))
       .flatMap((p) => {
         const opts = asOptions(p.options)
         if (mentionsBlockedTerm(p.question, filter) || opts.some((o) => mentionsBlockedTerm(o, filter))) return []
@@ -489,6 +492,8 @@ export async function publishedQa(sessionId: string, redactedIds: readonly strin
             id: p.id,
             question: p.question,
             total: votes.length,
+            kind: p.kind === 'song' ? ('song' as const) : ('general' as const),
+            winnerIndex: p.kind === 'song' ? p.winnerIndex : null,
             options: opts.map((text, i) => {
               const n = votes.filter((v) => v.optionIndex === i).length
               return { text, votes: n, percent: votes.length ? Math.round((n / votes.length) * 100) : 0 }
