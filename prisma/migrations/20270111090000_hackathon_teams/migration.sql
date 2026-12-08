@@ -3,6 +3,7 @@
 
 -- AlterTable
 ALTER TABLE "Hackathon" ADD COLUMN     "postDirty" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "postRefreshToken" VARCHAR(32),
 ADD COLUMN     "postRefreshUntil" TIMESTAMP(3),
 ADD COLUMN     "teamMax" INTEGER;
 

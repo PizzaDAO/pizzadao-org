@@ -3842,6 +3842,8 @@ model Hackathon {
   postError          String?             @db.VarChar(300)
   /// Lease of the post refresh in progress (app/lib/hackathons/discord-post.ts refreshPostedHackathon).
   postRefreshUntil   DateTime?
+  /// Owner of that lease: every later step of the refresh matches on it.
+  postRefreshToken   String?             @db.VarChar(32)
   /// Something changed while a refresh held the lease: the holder renders again.
   postDirty          Boolean             @default(false)
   createdAt          DateTime            @default(now())

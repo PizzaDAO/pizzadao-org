@@ -108,6 +108,14 @@ describe('creating the team thread', () => {
     ])
   })
 
+  it('a partial create also removes people from the first list who left meanwhile', async () => {
+    createPrivateThread.mockResolvedValue({ ok: false, reason: 'post_http_500', threadId: '888888888888888888' })
+    // A and B were in the create call; B has left since.
+    p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }])
+    await syncTeamThread(T, { add: [A] }, { env: prod })
+    expect((threads.removeThreadMember.mock.calls as unknown as string[][]).map((c) => [c[0], c[1]])).toEqual([['888888888888888888', B]])
+  })
+
   it('an uncertain earlier attempt is never retried blindly', async () => {
     p.hackathonTeam.findUnique.mockResolvedValue(team({ threadError: 'uncertain: timeout' }))
     expect((await syncTeamThread(T, { add: [B] }, { env: prod })).state).toBe('uncertain')

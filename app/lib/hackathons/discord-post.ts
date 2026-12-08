@@ -17,7 +17,7 @@
  * interest change, or an admin edit. So after turning teams on, a posted hackathon gets its buttons at its next
  * refresh, not at the moment the switch flips.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import type { Hackathon } from '@prisma/client'
 import { prisma } from '@/app/lib/db'
@@ -125,12 +125,13 @@ export interface PostDeps {
   fetchImpl?: typeof fetch
   env?: Record<string, string | undefined>
   now?: Date
+  /** Milliseconds clock for the refresh time budget (tests). */
+  clock?: () => number
 }
 
 const CAP_LOCK = 60431
-/** How long one post refresh may hold its lease, and how many times it renders again for changes made meanwhile. */
-const REFRESH_LEASE_MS = 60_000
-const REFRESH_MAX_ROUNDS = 5
+/** A post refresh starts no new render round after this long (its DB lease is 120 s). */
+const REFRESH_BUDGET_MS = 40_000
 
 type Tx = Pick<typeof prisma, 'hackathon' | 'hackathonEvent'>
 
@@ -273,37 +274,40 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
  * Edit the posted message after the hackathon's details changed. Only when the rendered text differs from
  * what is posted, only live (same gates as posting), and never pings (edits carry no role mentions).
  *
- * Concurrent refreshes (several roster changes at once) are serialized with a lease and a dirty flag, never a
- * transaction or lock held across the Discord call. Each step is one autocommit statement:
+ * Concurrent refreshes (several roster changes at once) are serialized with an owned lease and a dirty flag,
+ * never a transaction or lock held across the Discord call. Each step is one autocommit statement:
  *   1. mark the post dirty;
- *   2. claim the lease (postRefreshUntil = now + 60 s, postDirty = false) if nobody holds it; if someone does,
- *      return: the holder sees the dirty flag and renders again;
- *   3. the holder reads the counts and the stored hash fresh, edits Discord only if the hash changed, stores it;
- *   4. release the lease only if nothing marked it dirty meanwhile; otherwise clear the flag and go back to 3
- *      (at most 5 rounds; after that the lease is released and the flag stays for the next refresh).
- * A lease left by a crashed holder expires after 60 s. If the team counts cannot be read the refresh fails
- * (it never renders a post with missing counts).
+ *   2. claim the lease if it is free or expired by the DATABASE clock: postRefreshUntil = now() + 120 s, a
+ *      fresh owner token, postDirty = false. If someone holds it, return: the holder sees the dirty flag;
+ *   3. the holder reads the counts and the stored hash fresh, edits Discord only if the hash changed, and
+ *      stores the hash (only while it still owns the lease);
+ *   4. release only if nothing marked it dirty meanwhile; else clear the flag, renew the lease and render
+ *      again (step 3). postDirty is only ever cleared right before a render.
+ * Every step after the claim matches on the owner token, so a holder whose lease expired and was taken over
+ * cannot store a hash or release the new holder's lease. New rounds stop after a time budget (~40 s): the
+ * lease is then released with postDirty left true, so the next change refreshes again. If the team counts
+ * cannot be read the refresh fails (it never renders a post with missing counts) and postDirty stays true.
  */
 export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): Promise<{ edited: boolean; reason?: string }> {
   const env = deps.env ?? process.env
+  const clock = deps.clock ?? Date.now
   const pre = await prisma.hackathon.findUnique({ where: { id }, select: { postMessageId: true, postChannelId: true, status: true } })
   if (!pre || !pre.postMessageId || !pre.postChannelId || pre.status !== 'APPROVED') return { edited: false, reason: 'not_posted' }
   const settings = await loadSettings()
   if (settings.readFailed || env.VERCEL_ENV !== 'production' || !resolveToggle('hackathons.postEnabled', settings, env) || !env.DISCORD_BOT_TOKEN) return { edited: false, reason: 'posting_off' }
-  const token = env.DISCORD_BOT_TOKEN
-  const lease = () => new Date((deps.now ?? new Date()).getTime() + REFRESH_LEASE_MS)
+  const botToken = env.DISCORD_BOT_TOKEN
 
   await prisma.hackathon.updateMany({ where: { id }, data: { postDirty: true } })
-  const now = deps.now ?? new Date()
-  const claimed = await prisma.hackathon.updateMany({
-    where: { id, OR: [{ postRefreshUntil: null }, { postRefreshUntil: { lt: now } }] },
-    data: { postRefreshUntil: lease(), postDirty: false },
-  })
-  if (claimed.count === 0) return { edited: false, reason: 'refresh_in_progress' }
+  const owner = randomBytes(12).toString('hex')
+  const claimed = await prisma.$executeRaw`UPDATE "Hackathon" SET "postRefreshUntil" = now() + interval '120 seconds', "postRefreshToken" = ${owner}, "postDirty" = false WHERE "id" = ${id} AND ("postRefreshUntil" IS NULL OR "postRefreshUntil" < now())`
+  if (!claimed) return { edited: false, reason: 'refresh_in_progress' }
 
-  const release = () => prisma.hackathon.updateMany({ where: { id }, data: { postRefreshUntil: null } })
+  const mine = { id, postRefreshToken: owner }
+  // Release the lease (only ours); postDirty is left as it is.
+  const release = () => prisma.hackathon.updateMany({ where: mine, data: { postRefreshUntil: null, postRefreshToken: null } })
+  const started = clock()
   let edited = false
-  for (let round = 0; round < REFRESH_MAX_ROUNDS; round++) {
+  for (;;) {
     const h = await prisma.hackathon.findUnique({ where: { id } })
     if (!h || !h.postMessageId || !h.postChannelId || h.status !== 'APPROVED') {
       await release()
@@ -317,28 +321,35 @@ export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): P
     try {
       team = await postTeamInfo(id, settings, env)
     } catch {
-      // Never render the post with missing counts: leave it as it is; the next change refreshes it.
-      await prisma.hackathon.updateMany({ where: { id }, data: { postRefreshUntil: null, postDirty: true } })
+      // Never render the post with missing counts: leave it as it is (still dirty); the next change refreshes it.
+      await prisma.hackathon.updateMany({ where: mine, data: { postRefreshUntil: null, postRefreshToken: null, postDirty: true } })
       return { edited, reason: 'counts_unavailable' }
     }
     const rendered = renderHackathonPost(h, roles, SITE_URL, team)
     if (rendered.hash !== h.postHash) {
       try {
-        await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken: token }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
+        await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })
       } catch (e) {
-        await release()
+        await prisma.hackathon.updateMany({ where: mine, data: { postRefreshUntil: null, postRefreshToken: null, postDirty: true } })
         return { edited, reason: e instanceof Error ? e.message.slice(0, 120) : 'edit_failed' }
       }
-      await prisma.hackathon.updateMany({ where: { id }, data: { postHash: rendered.hash } })
       edited = true
+      const stored = await prisma.hackathon.updateMany({ where: mine, data: { postHash: rendered.hash } })
+      // Our lease expired and someone else took over: their render is the one that counts.
+      if (stored.count === 0) return { edited, reason: 'lease_lost' }
     }
-    // Release only if nobody marked the post dirty while we rendered; else render again.
-    const done = await prisma.hackathon.updateMany({ where: { id, postDirty: false }, data: { postRefreshUntil: null } })
+    // Release only if nobody marked the post dirty while we rendered.
+    const done = await prisma.hackathon.updateMany({ where: { ...mine, postDirty: false }, data: { postRefreshUntil: null, postRefreshToken: null } })
     if (done.count > 0) return edited ? { edited } : { edited, reason: 'unchanged' }
-    await prisma.hackathon.updateMany({ where: { id }, data: { postDirty: false, postRefreshUntil: lease() } })
+    if (clock() - started >= REFRESH_BUDGET_MS) {
+      // Out of time while still dirty: release, keep postDirty = true for the next refresh.
+      await release()
+      return { edited, reason: 'still_changing' }
+    }
+    // Dirty: clear the flag and renew the lease in one step, then render it (step 3 again).
+    const renewed = await prisma.$executeRaw`UPDATE "Hackathon" SET "postRefreshUntil" = now() + interval '120 seconds', "postDirty" = false WHERE "id" = ${id} AND "postRefreshToken" = ${owner}`
+    if (!renewed) return { edited, reason: 'lease_lost' }
   }
-  await release()
-  return { edited, reason: 'still_changing' }
 }
 
 /** A person checked Discord after an uncertain failure: record the message that did go out, or clear the flag to try again. */

@@ -102,13 +102,13 @@ async function audit(team: { id: string; hackathonId: string }, kind: string, da
  * was being opened (their own sync found no thread yet, or the claim busy) are added, people who left are removed.
  * Joins after the thread id is stored add themselves, so nobody falls between the two.
  */
-async function reconcileRoster(teamId: string, threadId: string, added: string[], token: string, deps: ThreadDeps): Promise<string[]> {
+async function reconcileRoster(teamId: string, threadId: string, added: string[], token: string, deps: ThreadDeps, opts2: { readdAll?: boolean } = {}): Promise<string[]> {
   const now = await prisma.hackathonTeamMember.findMany({ where: { teamId, status: 'ACTIVE' }, select: { discordId: true } })
   const active = new Set(now.map((m) => m.discordId))
   const opts = { fetchImpl: deps.fetchImpl, botToken: token }
   const failed: string[] = []
   for (const id of active) {
-    if (added.includes(id)) continue
+    if (added.includes(id) && !opts2.readdAll) continue
     // Still on the team right now? (They may have left since the roster read; their own leave found the thread.)
     const still = await prisma.hackathonTeamMember.findUnique({ where: { teamId_discordId: { teamId, discordId: id } }, select: { status: true } })
     if (still?.status !== 'ACTIVE') continue
@@ -155,8 +155,9 @@ async function createTeamThread(team: TeamForThread, live: { channelId: string; 
     // The thread exists (adding someone or the intro failed): keep it, so later changes sync into it.
     await prisma.hackathonTeam.update({ where: { id: team.id }, data: { threadId: r.threadId, threadChannelId: live.channelId, threadClaimedAt: null, threadError: r.reason.slice(0, 300) } })
     await audit(team, 'thread_failed', { reason: r.reason, threadId: r.threadId, uncertain: !!r.uncertain })
-    // Whoever made it in or not, bring the thread in line with the roster now.
-    await reconcileRoster(team.id, r.threadId, [], live.token, deps)
+    // Whoever made it in or not, bring the thread in line with the roster now: re-add every active member (some
+    // adds may have failed) and remove anyone from the first list who left meanwhile.
+    await reconcileRoster(team.id, r.threadId, userIds, live.token, deps, { readdAll: true })
     return { state: 'failed', reason: r.reason }
   }
   await prisma.hackathonTeam.update({ where: { id: team.id }, data: { threadClaimedAt: null, threadError: (r.uncertain ? `uncertain: ${r.reason}` : r.reason).slice(0, 300) } })
