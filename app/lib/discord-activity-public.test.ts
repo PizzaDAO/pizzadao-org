@@ -114,6 +114,30 @@ describe("getPublicDiscordActivity", () => {
       }),
     ).toBeNull()
   })
+  it("lastActive is the latest of messages and last call attended, month rounded", async () => {
+    const channelNames = async () => new Map([["general", "general"]])
+    const base = { findRow: async () => row, show: async () => true, channelNames }
+    const withOther = (d: Array<Date | null>) => getPublicDiscordActivity("1", { ...base, otherActivity: async () => d })
+    expect((await withOther([new Date("2025-09-14T10:00:00Z"), null]))?.lastActive).toBe("2025-09-01T00:00:00.000Z")
+    expect((await withOther([new Date("2025-04-02T00:00:00Z"), new Date("2025-11-30T23:00:00Z")]))?.lastActive).toBe("2025-11-01T00:00:00.000Z")
+    // Older other activity never moves it back; none keeps the message date.
+    expect((await withOther([new Date("2024-01-01T00:00:00Z")]))?.lastActive).toBe("2025-02-01T00:00:00.000Z")
+    expect((await withOther([]))?.lastActive).toBe("2025-02-01T00:00:00.000Z")
+    // A failing lookup falls back to the message date and still shows the block.
+    const failing = await getPublicDiscordActivity("1", {
+      ...base,
+      otherActivity: async () => {
+        throw new Error("db")
+      },
+    })
+    expect(failing?.lastActive).toBe("2025-02-01T00:00:00.000Z")
+  })
+  it("does not look up other activity when the switch is off or there is no row", async () => {
+    const other = vi.fn(async () => [new Date()])
+    await getPublicDiscordActivity("1", { findRow: async () => row, show: async () => false, otherActivity: other })
+    await getPublicDiscordActivity("1", { findRow: async () => null, show: async () => true, otherActivity: other })
+    expect(other).not.toHaveBeenCalled()
+  })
   it("returns the public view when on", async () => {
     expect(await getPublicDiscordActivity("1", { findRow: async () => row, show: async () => true, channelNames: async () => new Map([["general", "general"]]) })).toMatchObject({ messages: 10, topChannels: ["general"] })
   })
