@@ -57,6 +57,8 @@ export const RATE_LIMITS = {
   "bounty-command": { limit: 10, windowSec: 60 },
   // /task (list, claim, mine, drop): per member.
   "task-command": { limit: 10, windowSec: 60 },
+  // Hackathon teams (interest, create, join, leave, accept): per member, the web and Discord together.
+  "hackathon-team": { limit: 20, windowSec: 60 },
   // /task add (writes a crew task): per member, on top of task-command.
   "task-add": { limit: 5, windowSec: 10 * 60 },
   // Member claims: per session, on top of the checks inside each route.

@@ -40,6 +40,7 @@ export const prisma = {
   hackathonSourceState: createModelMock(),
   hackathonTeam: createModelMock(),
   hackathonTeamMember: createModelMock(),
+  hackathonInterest: createModelMock(),
   missionCompletion: createModelMock(),
   missionReviewEvent: createModelMock(),
   xAccount: createModelMock(),

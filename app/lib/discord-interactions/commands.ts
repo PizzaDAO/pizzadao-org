@@ -16,6 +16,7 @@
 
 // Discord application command option types
 const SUB_COMMAND = 1
+const SUB_COMMAND_GROUP = 2
 const STRING = 3
 const INTEGER = 4
 const BOOLEAN = 5
@@ -237,6 +238,48 @@ export const BOUNTY_COMMAND = {
     { type: SUB_COMMAND, name: 'claim', description: 'Claim an open bounty', options: [{ type: INTEGER, name: 'bounty', description: 'Which bounty (pick one or type its id number)', required: true, autocomplete: true, min_value: 1 }] },
     { type: SUB_COMMAND, name: 'mine', description: 'Bounties you have claimed' },
     { type: SUB_COMMAND, name: 'giveup', description: 'Give up a bounty you claimed', options: [{ type: INTEGER, name: 'bounty', description: 'Which bounty', required: true, autocomplete: true, min_value: 1 }] },
+  ],
+  dm_permission: false,
+} as const
+
+/**
+ * /hackathon is NOT registered yet (plans/done/pepperoni-60431.md: registering it is the last rollout step).
+ * It is left out of PEP_COMMANDS so register-commands.mjs does not add it; to turn it on, add
+ * HACKATHON_COMMAND to PEP_COMMANDS and run the script. Deferred and ephemeral (type 5, flags 64); answers
+ * "not enabled" until hackathons.teamsEnabled and hackathons.commandEnabled. The same team rules as the website.
+ */
+const hackathonOption = { type: STRING, name: 'hackathon', description: 'Which hackathon (pick one from the list)', required: true, autocomplete: true, max_length: 100 } as const
+export const HACKATHON_COMMAND = {
+  name: 'hackathon',
+  description: 'Hackathons: see what is on, say you are in, and form a team (only you see the reply)',
+  options: [
+    { type: SUB_COMMAND, name: 'list', description: 'Upcoming hackathons' },
+    {
+      type: SUB_COMMAND,
+      name: 'in',
+      description: "Say you're in for a hackathon",
+      options: [hackathonOption, { type: BOOLEAN, name: 'looking', description: 'You are looking for a team (default: no)', required: false }],
+    },
+    { type: SUB_COMMAND, name: 'teams', description: 'Teams for a hackathon, with Join buttons', options: [hackathonOption] },
+    {
+      type: SUB_COMMAND_GROUP,
+      name: 'team',
+      description: 'Start, join or leave a team',
+      options: [
+        {
+          type: SUB_COMMAND,
+          name: 'create',
+          description: 'Start a team (you become captain)',
+          options: [
+            hackathonOption,
+            { type: STRING, name: 'name', description: 'Team name', required: true, min_length: 2, max_length: 60 },
+            { type: STRING, name: 'pitch', description: 'What you will build, who you need', required: false, max_length: 500 },
+          ],
+        },
+        { type: SUB_COMMAND, name: 'join', description: 'Join a team (or ask to, if the captain approves members)', options: [{ type: STRING, name: 'team', description: 'Which team', required: true, autocomplete: true, max_length: 100 }] },
+        { type: SUB_COMMAND, name: 'leave', description: 'Leave your team for a hackathon', options: [hackathonOption] },
+      ],
+    },
   ],
   dm_permission: false,
 } as const

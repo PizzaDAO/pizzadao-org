@@ -310,3 +310,37 @@ describe('resolveUncertainPost', () => {
     expect((await resolveUncertainPost('h1', { reset: true }, 'u1')).ok).toBe(true)
   })
 })
+
+describe('team buttons (P4)', () => {
+  it('no hk: buttons or counts unless team forming is on', () => {
+    const r = renderHackathonPost(hackathon() as never, [], 'https://site.test')
+    expect(JSON.stringify(r.components)).not.toContain('hk:')
+    expect(r.content).not.toContain('👥')
+  })
+
+  it('with team info: the four hk: buttons in a second row, the counts line, and a different hash', () => {
+    const off = renderHackathonPost(hackathon() as never, [], 'https://site.test')
+    const on = renderHackathonPost(hackathon() as never, [], 'https://site.test', { hackathonId: 'h1', teams: 2, hackers: 1 })
+    const ids = JSON.stringify(on.components)
+    for (const id of ['hk:in:h1', 'hk:lft:h1', 'hk:new:h1', 'hk:teams:h1']) expect(ids).toContain(id)
+    expect(on.components).toHaveLength(2)
+    expect(on.content).toContain('👥 2 teams, 1 hacker')
+    expect(on.hash).not.toBe(off.hash)
+    expect(on.allowed_mentions).toEqual({ parse: [] })
+    // No counts line before anyone joined.
+    expect(renderHackathonPost(hackathon() as never, [], 'https://site.test', { hackathonId: 'h1', teams: 0, hackers: 0 }).content).not.toContain('👥')
+  })
+
+  it('a live post carries the buttons once teams are switched on', async () => {
+    settingsState.set = new Set(['hackathons.postEnabled', 'hackathons.enabled', 'hackathons.teamsEnabled'])
+    Object.assign(settingsState.values, { 'hackathons.enabled': true, 'hackathons.teamsEnabled': true })
+    p.hackathonTeam.count.mockResolvedValue(0)
+    p.hackathonTeamMember.findMany.mockResolvedValue([])
+    p.hackathonInterest.findMany.mockResolvedValue([])
+    const fetchImpl = okFetch()
+    const r = await postHackathon('h1', 'rev1', { env: prod, fetchImpl: fetchImpl as never, now })
+    expect(r).toMatchObject({ ok: true, mode: 'live' })
+    const body = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body))
+    expect(JSON.stringify(body.components)).toContain('hk:teams:h1')
+  })
+})

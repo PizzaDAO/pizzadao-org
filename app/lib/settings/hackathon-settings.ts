@@ -45,6 +45,18 @@ const channel: SettingDef<string> = {
   confirm: (from, to) => (to && to !== from ? 'Approved hackathons will be posted in the new channel from now on.' : null),
 }
 
+const teamsChannel: SettingDef<string> = {
+  key: 'discord.hackathonTeamsChannelId',
+  area: 'discord',
+  label: 'Hackathon teams channel',
+  help: 'A text channel that holds one private thread per hackathon team (the bot needs Create Private Threads, Send Messages in Threads and Manage Threads there). Empty: no team threads are opened. Checked against the server when saved.',
+  schema: z.union([z.string().regex(/^\d{5,25}$/, 'Not a Discord id'), z.literal('')]),
+  default: '',
+  onReadFailure: 'lastKnownGood',
+  input: { type: 'channel', kind: 'text' },
+  confirm: (from, to) => (to && to !== from ? 'New hackathon team threads will be opened in the new channel from now on.' : null),
+}
+
 const watchChannels: SettingDef<string[]> = {
   key: 'hackathons.watchChannelIds',
   area: 'hackathons',
@@ -124,6 +136,24 @@ export const HACKATHON_SETTINGS = {
     'When an approver posts an approved hackathon, the bot posts it in the hackathons channel (and tags the chosen roles from the allowlist). Off, posting only records what it would have said (a dry run in the hackathon history). Only production posts.',
     'The bot will post approved hackathons to Discord and may tag roles.',
   ),
+  'hackathons.teamsEnabled': toggle(
+    'hackathons.teamsEnabled',
+    'Hackathon teams',
+    'Members can say "I\'m in" or "looking for a team", start a team, and join or leave one, on /hackathons/<name> and from the buttons on the Discord post. Needs the public hackathon pages on. Off, team forming answers "not open yet" everywhere.',
+    'Members will be able to form hackathon teams on the site and from the Discord buttons.',
+  ),
+  'hackathons.teamThreadsEnabled': toggle(
+    'hackathons.teamThreadsEnabled',
+    'Private Discord thread per hackathon team',
+    'When a team is formed, the bot opens a private thread in the hackathon teams channel, adds the team and keeps the thread in step with the roster (joins are added, leavers removed). Off, teams live on the site only. Only production posts.',
+    'The bot will open a private Discord thread for every new hackathon team and add its members.',
+  ),
+  'hackathons.commandEnabled': toggle(
+    'hackathons.commandEnabled',
+    '/hackathon command',
+    'Members can list upcoming hackathons, say they are in, and start, join or leave a team with /hackathon (private replies). The command must also be registered with Discord. Also needs Hackathon teams on.',
+    'Members will be able to use /hackathon in Discord.',
+  ),
   'hackathons.source.discordEnabled': toggle(
     'hackathons.source.discordEnabled',
     'Source: Discord messages',
@@ -161,6 +191,15 @@ export const HACKATHON_SETTINGS = {
   'hackathons.approverCrewId': approverCrew,
   'hackathons.model': model,
   'discord.hackathonsChannelId': channel,
+  'discord.hackathonTeamsChannelId': teamsChannel,
+  'hackathons.maxTeamSize': int(
+    'hackathons.maxTeamSize',
+    'Largest hackathon team',
+    'The most members (captain included) a team may have, unless the hackathon sets its own cap.',
+    2,
+    20,
+    6,
+  ),
   'hackathons.maxRolePingsPerWeek': int(
     'hackathons.maxRolePingsPerWeek',
     'Most hackathon posts that may tag roles per week',

@@ -10,6 +10,7 @@ const SWITCHES = SETTING_KEYS.filter((k) => k.startsWith('hackathons.') && SETTI
 describe('hackathon settings', () => {
   it('has the expected switches, each off by default with an env kill switch', () => {
     expect([...SWITCHES].sort()).toEqual([
+      'hackathons.commandEnabled',
       'hackathons.enabled',
       'hackathons.postEnabled',
       'hackathons.source.callsEnabled',
@@ -17,6 +18,8 @@ describe('hackathon settings', () => {
       'hackathons.source.discordEnabled',
       'hackathons.source.ethglobalEnabled',
       'hackathons.source.telegramEnabled',
+      'hackathons.teamThreadsEnabled',
+      'hackathons.teamsEnabled',
     ])
     for (const key of SWITCHES) {
       expect(SETTINGS[key].default).toBe(false)
@@ -43,6 +46,17 @@ describe('hackathon settings', () => {
     expect(SETTINGS['discord.hackathonsChannelId'].default).toBe('')
     expect(SETTINGS['hackathons.approverCrewId'].default).toBe('biz_dev')
     expect(SETTINGS['hackathons.maxRolePingsPerWeek'].default).toBe(3)
+    expect(SETTINGS['discord.hackathonTeamsChannelId'].default).toBe('')
+    expect(SETTINGS['hackathons.maxTeamSize'].default).toBe(6)
+  })
+
+  it('the team switches have their documented env vars and ask before turning on', () => {
+    expect(TOGGLES['hackathons.teamsEnabled'].env).toBe('HACKATHON_TEAMS_ENABLED')
+    expect(TOGGLES['hackathons.teamThreadsEnabled'].env).toBe('HACKATHON_TEAM_THREADS_ENABLED')
+    expect(TOGGLES['hackathons.commandEnabled'].env).toBe('HACKATHON_COMMAND_ENABLED')
+    expect(SETTINGS['hackathons.teamThreadsEnabled'].confirm?.(false, true)).toMatch(/private Discord thread/)
+    expect(parseSetting('discord.hackathonTeamsChannelId', 'general').ok).toBe(false)
+    expect(parseSetting('hackathons.maxTeamSize', 1).ok).toBe(false)
   })
 
   it('validates ids, channel names, feeds and the crew id', () => {

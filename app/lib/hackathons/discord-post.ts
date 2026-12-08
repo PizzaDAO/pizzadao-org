@@ -10,6 +10,10 @@
  *
  * Safety: the post is claimed first (postClaimedAt), a failure whose outcome is unknown (timeout, 5xx)
  * is marked "uncertain" and never retried blindly, and edits go out only when the rendered text changed.
+ *
+ * Teams (P4): while hackathons.enabled and hackathons.teamsEnabled are on, the post also carries the `hk:`
+ * buttons (I'm in, Looking for a team, Start a team, See teams; ./app/lib/discord-interactions/hackathon.ts)
+ * and a "N teams, M hackers" line. Turning teams on or a roster change edits the post (hash-gated).
  */
 import { createHash } from 'node:crypto'
 import { Prisma } from '@prisma/client'
@@ -21,6 +25,8 @@ import { loadSettings } from '@/app/lib/settings'
 import { savedChannelId } from '@/app/lib/settings/channels'
 import { resolveToggle } from '@/app/lib/settings/toggles'
 import { SITE_URL } from '@/app/lib/site-url'
+import type { Settings } from '@/app/lib/settings'
+import { teamCounts } from './teams'
 
 const API = 'https://discord.com/api/v10'
 const CLAIM_STALE_MS = 10 * 60 * 1000
@@ -54,8 +60,30 @@ export function escapeDiscord(text: string): string {
 
 const ts = (d: Date, style: 'D' | 'R') => `<t:${Math.floor(d.getTime() / 1000)}:${style}>`
 
+/** Team buttons and counts on the post (only while team forming is on). */
+export interface PostTeamInfo {
+  hackathonId: string
+  teams: number
+  hackers: number
+}
+
+/** The `hk:` buttons on a hackathon post. */
+export function teamButtons(hackathonId: string): unknown {
+  return {
+    type: 1,
+    components: [
+      { type: 2, style: 1, label: "I'm in", custom_id: `hk:in:${hackathonId}` },
+      { type: 2, style: 2, label: 'Looking for a team', custom_id: `hk:lft:${hackathonId}` },
+      { type: 2, style: 3, label: 'Start a team', custom_id: `hk:new:${hackathonId}` },
+      { type: 2, style: 2, label: 'See teams', custom_id: `hk:teams:${hackathonId}` },
+    ],
+  }
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
 /** The exact message for a hackathon. `roleIds` must already be filtered and capped by the caller. */
-export function renderHackathonPost(h: Renderable, roleIds: readonly string[], siteUrl: string = SITE_URL): RenderedPost {
+export function renderHackathonPost(h: Renderable, roleIds: readonly string[], siteUrl: string = SITE_URL, team?: PostTeamInfo | null): RenderedPost {
   const lines: string[] = []
   lines.push(`🍕 **${escapeDiscord(h.title)}**${h.organizer ? ` by ${escapeDiscord(h.organizer)}` : ''}`)
   if (h.summary) lines.push(escapeDiscord(h.summary.length > 280 ? `${h.summary.slice(0, 277)}...` : h.summary))
@@ -72,12 +100,14 @@ export function renderHackathonPost(h: Renderable, roleIds: readonly string[], s
   if (h.submissionEndsAt) deadlines.push(`Submit by ${ts(h.submissionEndsAt, 'R')}`)
   if (deadlines.length) lines.push(`⏳ ${deadlines.join('  ·  ')}`)
   lines.push(h.url)
+  if (team && (team.teams > 0 || team.hackers > 0)) lines.push(`👥 ${plural(team.teams, 'team', 'teams')}, ${plural(team.hackers, 'hacker', 'hackers')}`)
   if (roleIds.length) lines.push(roleIds.map((r) => `<@&${r}>`).join(' '))
   let content = lines.join('\n')
   if (content.length > DISCORD_MESSAGE_LIMIT) content = `${content.slice(0, DISCORD_MESSAGE_LIMIT - 1)}…`
   const buttons: unknown[] = [{ type: 2, style: 5, label: 'Event page', url: h.url }]
   if (h.slug) buttons.unshift({ type: 2, style: 5, label: 'On pizzadao.org', url: `${siteUrl}/hackathons/${h.slug}` })
-  const components = [{ type: 1, components: buttons }]
+  const components: unknown[] = [{ type: 1, components: buttons }]
+  if (team) components.push(teamButtons(team.hackathonId))
   // Edits never ping; the mention list is part of the hash only through the content text.
   const allowed_mentions = roleIds.length ? { parse: [] as [], roles: [...roleIds] } : { parse: [] as [] }
   const hash = createHash('sha256').update(JSON.stringify({ content, components })).digest('hex')
@@ -112,6 +142,16 @@ async function roleTagPostsThisWeek(db: Tx, now: Date, exceptId: string): Promis
   return posted + open
 }
 
+/** Team buttons and counts for the post, when team forming is on (else null). Never throws. */
+export async function postTeamInfo(hackathonId: string, settings: Settings, env: Record<string, string | undefined>): Promise<PostTeamInfo | null> {
+  if (!resolveToggle('hackathons.enabled', settings, env) || !resolveToggle('hackathons.teamsEnabled', settings, env)) return null
+  try {
+    return { hackathonId, ...(await teamCounts(hackathonId)) }
+  } catch {
+    return { hackathonId, teams: 0, hackers: 0 }
+  }
+}
+
 /** The roles a post may tag now: the allowlisted ones, unless this week's cap is used up. */
 function capRoles(wanted: string[], used: number, max: number, notes: string[]): string[] {
   if (wanted.length && used >= max) {
@@ -138,7 +178,8 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
   if (h.pingRoleIds.length > wanted.length) notes.push('some chosen roles are no longer in the allowlist and were dropped')
   // For the preview (and the dry run): the roles as the cap stands now. The live post decides again under a lock.
   let roles = capRoles(wanted, wanted.length ? await roleTagPostsThisWeek(prisma, now, id) : 0, maxPings, notes)
-  let rendered = renderHackathonPost(h, roles)
+  const team = await postTeamInfo(id, settings, env)
+  let rendered = renderHackathonPost(h, roles, SITE_URL, team)
 
   // Why this would be a dry run.
   const channelId = await savedChannelId('discord.hackathonsChannelId')
@@ -181,7 +222,7 @@ export async function postHackathon(id: string, actor: string, deps: PostDeps = 
   if (!claim.claimed) return { ok: false, reason: 'already_posting' }
   if (claim.roles.length !== roles.length) {
     roles = claim.roles
-    rendered = renderHackathonPost(h, roles)
+    rendered = renderHackathonPost(h, roles, SITE_URL, team)
     notes.push(...claimNotes)
   }
 
@@ -239,7 +280,7 @@ export async function refreshPostedHackathon(id: string, deps: PostDeps = {}): P
   const posted = await prisma.hackathonEvent.findFirst({ where: { hackathonId: id, kind: 'posted' }, orderBy: { at: 'desc' }, select: { data: true } })
   const sent = (posted?.data as { roles?: unknown } | null)?.roles
   const roles = Array.isArray(sent) ? sent.filter((r): r is string => typeof r === 'string') : []
-  const rendered = renderHackathonPost(h, roles)
+  const rendered = renderHackathonPost(h, roles, SITE_URL, await postTeamInfo(id, settings, env))
   if (rendered.hash === h.postHash) return { edited: false, reason: 'unchanged' }
   try {
     await editDiscordMessage({ channelId: h.postChannelId, messageId: h.postMessageId, botToken: env.DISCORD_BOT_TOKEN }, { content: rendered.content, components: rendered.components, allowed_mentions: { parse: [] } }, { fetchImpl: deps.fetchImpl })

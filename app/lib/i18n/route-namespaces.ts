@@ -37,6 +37,7 @@ export const ROUTE_NAMESPACES: Record<string, readonly string[]> = {
     "callsPage",
   ],
   "get-your-mafia-name": ["onboarding"],
+  hackathons: ["hackathons.teams"],
   join: ["onboarding"],
   login: ["onboarding"],
   memes: ["memes"],
