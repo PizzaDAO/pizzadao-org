@@ -347,7 +347,7 @@ async function buildShared(sessionId: string, filter: PostFilter): Promise<QaSha
     // A call with endless music has a round per song: fetched on their own (newest first) so they never push out host polls.
     prisma.callLivePoll.findMany({ where: { sessionId, kind: 'song' }, orderBy: { createdAt: 'desc' }, take: MAX_SONG_ROUNDS_SHOWN, include: { votes: { select: { optionIndex: true } } } }),
   ])
-  const polls = [...generalPolls, ...[...[...songPolls].reverse()].reverse()]
+  const polls = [...generalPolls, ...[...songPolls].reverse()]
   // A blocked term anywhere in what would be shown drops the whole question or poll.
   const questions: SharedQuestion[] = qs
     .filter((q) => !mentionsBlockedTerm(q.text, filter))
