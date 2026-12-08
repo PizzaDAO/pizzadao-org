@@ -185,11 +185,12 @@ export default async function PublishedCallPage({ params }: Params) {
                         <h2 className="font-display text-xl font-black m-0">{t("pollsTitle")}</h2>
                         {qa.polls.map((p) => (
                             <div key={p.id} className="min-w-0">
+                                {p.kind === "song" && <p className="m-0 text-xs font-semibold uppercase tracking-wide text-foreground/60">{`\u{1F3B5} ${t("songVoteLabel")}`}</p>}
                                 <p className="m-0 break-words font-semibold">{p.question}</p>
                                 <ul className="m-0 mt-1 grid list-none gap-1 p-0">
                                     {p.options.map((o, i) => (
                                         <li key={i} className="flex min-w-0 justify-between gap-3">
-                                            <span className="min-w-0 break-words">{o.text}</span>
+                                            <span className={`min-w-0 break-words ${p.kind === "song" && p.winnerIndex === i ? "font-bold" : ""}`}>{p.kind === "song" ? `${i === 0 ? "A" : "B"} \u00b7 ` : ""}{o.text}{p.kind === "song" && p.winnerIndex === i ? ` \u00b7 ${t("songVoteWinner")}` : ""}</span>
                                             <span className="shrink-0 text-foreground/60">{o.percent}% {"\u00b7"} {o.votes}</span>
                                         </li>
                                     ))}

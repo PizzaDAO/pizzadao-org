@@ -356,6 +356,16 @@ describe('published call page', () => {
     expect(p.findMany.mock.calls[0][0]).toMatchObject({ where: { sessionId: 'evt-1', status: { not: 'draft' } } })
     expect(out.polls[0]).toMatchObject({ total: 3, options: [{ text: 'A', votes: 2, percent: 67 }, { text: 'B', votes: 1, percent: 33 }] })
   })
+  it('includes closed song rounds with kind and winner, even from the redacted bot, and asks only for closed ones', async () => {
+    q.findMany.mockResolvedValue([] as never)
+    mockPolls([
+      { id: 'g1', question: 'Which?', options: ['A', 'B'], kind: 'general', createdBy: '9', votes: [] },
+      { id: 's1', question: 'Next song?', options: ['One', 'Two'], kind: 'song', status: 'closed', createdBy: 'metalhead', winnerIndex: 1, votes: [{ voterId: '1', optionIndex: 1 }] },
+    ] as never)
+    const out = await publishedQa('evt-1', ['metalhead'], EMPTY_POST_FILTER)
+    expect(p.findMany.mock.calls.some((c) => (c[0] as { where: { kind?: string; status?: unknown } }).where.kind === 'song' && (c[0] as { where: { status?: unknown } }).where.status === 'closed')).toBe(true)
+    expect(out.polls.map((x) => [x.id, x.kind, x.winnerIndex])).toEqual([['g1', 'general', null], ['s1', 'song', 1]])
+  })
   it('is null when the recording is not published or has nothing, and never throws', async () => {
     vi.mocked(prisma.callRecording.findFirst).mockResolvedValue(null as never)
     expect(await publishedQaForRecording('r1', async () => EMPTY_POST_FILTER)).toBeNull()
@@ -402,6 +412,18 @@ describe('LiveQaError', () => {
   it('carries a status and code', () => {
     const e = new LiveQaError(429, 'limit')
     expect([e.status, e.code]).toEqual([429, 'limit'])
+  })
+})
+
+describe('live view song rounds', () => {
+  it('asks for up to 60 song rounds and lists them oldest first', async () => {
+    const rounds = [3, 2, 1].map((n) => ({ id: `s${n}`, question: 'Next?', status: 'closed', showResults: true, options: ['One', 'Two'], votes: [], createdBy: 'metalhead', createdByName: 'Metalhead', kind: 'song', closesAt: new Date(5_000), winnerIndex: 0 }))
+    mockPolls(rounds as never)
+    q.findMany.mockResolvedValue([] as never)
+    const view = await memberQaView('evt-1', { discordId: '5', host: false }, EMPTY_POST_FILTER)
+    const songCall = p.findMany.mock.calls.map((c) => c[0] as { where: { kind?: string }; take?: number }).find((a) => a.where.kind === 'song')!
+    expect(songCall.take).toBe(60)
+    expect(view.polls.map((x) => x.id)).toEqual(['s1', 's2', 's3'])
   })
 })
 
