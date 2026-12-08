@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import { crewCallLines, parseCrewList, pendingLine, type WeekCall } from './crew-calls'
+import { dayDiff, sheetDayLabel, todayDay, type SheetEvent } from './events-sheet'
 import { scheduleEntries, scheduleSpoken, type ScheduledCrewCall } from './schedule'
 import type { CrewOption, CrewTaskDetail } from '@/app/lib/crew-mappings'
 import { normalizeCrewId } from '@/app/lib/crew-id'
@@ -34,7 +35,10 @@ export const WORDS_PER_MINUTE = 150
 export const MAX_LAST_CALL_ITEMS = 3
 export const MAX_TASK_NAMES = 2
 export const MAX_PRIORITIES = 2
-export const MAX_EVENTS = 2
+export const MAX_EVENTS = 3
+/** At most this many of the events are "Recently" ones (past week); upcoming events take the rest. */
+export const MAX_RECENT_EVENTS = 1
+const EVENT_HORIZON_DAYS = 7
 export const MAX_ANNOUNCEMENTS = 3
 
 /** Sections are dropped in this order (lowest ranked first) until the script fits the time budget. */
@@ -64,6 +68,9 @@ export interface UpdatesSettings {
   crewCallsCounts?: boolean
   /** Crew-calls: add a count-only line for calls still in review. */
   crewCallsPending?: boolean
+  /** The events sheet (Google Sheet id and tab). Empty id: no sheet events. */
+  eventsSheetId?: string
+  eventsSheetTab?: string
 }
 
 /** The crew's newest recording that is not rejected (a timestamp and a status, never any text). */
@@ -90,6 +97,8 @@ export interface UpdatesDeps {
   openTasks: (crew: CrewOption) => Promise<{ tasks: CrewTaskDetail[]; error: boolean }>
   /** Upcoming scheduled events in the next days, soonest first (the current call is excluded by the caller). */
   upcomingEvents: (now: Date) => Promise<Array<{ name: string; startsAt: Date }>>
+  /** Events from the events sheet (dated, not skipped); null when off or unreadable. */
+  sheetEvents?: (now: Date, sheet: { sheetId: string; tab: string }) => Promise<SheetEvent[] | null>
   now: () => Date
   /** The crew's newest non-rejected call. Absent: the last published call is taken as the newest. */
   newestCall?: (crewId: string) => Promise<NewestCall | null>
@@ -310,6 +319,8 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       : Promise.resolve(null)
     const openTasksP = wants('priorities') ? start(() => deps.openTasks(crew), { tasks: [] as CrewTaskDetail[], error: true }) : null
     const eventsP = wants('events') ? start(() => deps.upcomingEvents(now), [] as Array<{ name: string; startsAt: Date }>) : null
+    const sheetId = (settings.eventsSheetId ?? '').trim()
+    const sheetEventsP = wants('events') && sheetId && deps.sheetEvents ? start(() => deps.sheetEvents!(now, { sheetId, tab: settings.eventsSheetTab ?? '' }), null as SheetEvent[] | null) : null
     const weeklyCrew = (settings.weeklyCrews ?? []).map(normalizeCrewId).includes(crew.id)
     const weekCallsP = wants('crew-calls') && weeklyCrew && deps.weekCrewCalls ? start(() => deps.weekCrewCalls!(now), null) : null
     const pendingP = wants('crew-calls') && weeklyCrew && settings.crewCallsPending && deps.weekPendingCalls ? start(() => deps.weekPendingCalls!(now, filter, crew.id), 0) : null
@@ -378,18 +389,36 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
       if (lines.length) sections.set('priorities', lines.map((l) => `${l}.`.replace(/\.\.$/, '.')))
     }
 
-    // 4. Upcoming events.
+    // 4. Events: Discord scheduled events and the events sheet. Upcoming ones first (soonest first), then at
+    // most MAX_RECENT_EVENTS from the past week. A name already taken (Discord wins) is not read twice.
     if (wants('events')) {
       const events = await eventsP!
+      const sheet = (await sheetEventsP) ?? []
       const seen = new Set<string>()
-      const lines: string[] = []
-      for (const e of events) {
-        const name = trimTrailing(say(e.name))
-        if (!name || blocked(e.name) || seen.has(norm(name))) continue
+      const dayLabel = deps.dayLabel ?? defaultDayLabel
+      const today = todayDay(now)
+      type Cand = { text: string; sort: number }
+      const upcoming: Cand[] = []
+      const recent: Cand[] = []
+      const take = (rawName: string, city: string | undefined, when: string, sort: number, isRecent: boolean) => {
+        const name = trimTrailing(say(rawName))
+        if (!name || blocked(rawName) || seen.has(norm(name))) return
+        const cityOk = city && !blocked(city) ? trimTrailing(say(city)) : ''
         seen.add(norm(name))
-        lines.push(`Coming up: ${name}, ${(deps.dayLabel ?? defaultDayLabel)(e.startsAt, now)}.`)
-        if (lines.length >= MAX_EVENTS) break
+        const inCity = cityOk && !norm(name).includes(norm(cityOk)) ? ` in ${cityOk}` : ''
+        ;(isRecent ? recent : upcoming).push({ text: `${isRecent ? 'Recently' : 'Coming up'}: ${name}${inCity}, ${when}.`, sort })
       }
+      for (const e of events) take(e.name, undefined, dayLabel(e.startsAt, now), e.startsAt.getTime(), false)
+      for (const e of sheet) {
+        const diff = dayDiff(today, e.day)
+        const t = Date.parse(`${e.day}T12:00:00Z`)
+        if (diff >= 0 && diff <= EVENT_HORIZON_DAYS) take(e.name, e.city, sheetDayLabel(e.day, diff), t, false)
+        else if (diff < 0 && diff >= -EVENT_HORIZON_DAYS) take(e.name, e.city, sheetDayLabel(e.day, diff), -t, true)
+      }
+      upcoming.sort((a, b) => a.sort - b.sort)
+      recent.sort((a, b) => a.sort - b.sort)
+      const recentKept = recent.slice(0, MAX_RECENT_EVENTS)
+      const lines = [...upcoming.slice(0, MAX_EVENTS - recentKept.length), ...recentKept].map((c) => c.text)
       if (lines.length) sections.set('events', lines)
     }
 
@@ -496,6 +525,12 @@ export async function buildUpdatesScript(crewId: string, settings: UpdatesSettin
         else chatPosts.delete('announcements')
         continue
       }
+      // Events: shed the last line (a recent one first) before the whole section goes.
+      const ev = sections.get('events')
+      if (ev && ev.length > 1 && DROP_ORDER.find((k) => keys.includes(k)) === 'events') {
+        ev.pop()
+        continue
+      }
       const victim = DROP_ORDER.find((k) => keys.includes(k))!
       keys = keys.filter((k) => k !== victim)
       dropped.push(victim)
@@ -536,5 +571,7 @@ export function updatesSettings(settings: Settings, itemChars: number): UpdatesS
     weeklyCrews: parseCrewList(settings.get('calls.updatesCrewCallsOn')),
     crewCallsCounts: resolveToggle('calls.updatesCrewCallsCounts', settings),
     crewCallsPending: resolveToggle('calls.updatesCrewCallsPending', settings),
+    eventsSheetId: settings.get('calls.updatesEventsSheetId'),
+    eventsSheetTab: settings.get('calls.updatesEventsSheetTab'),
   }
 }

@@ -106,8 +106,8 @@ describe('buildUpdatesScript', () => {
     expect(r.sections[2].lines).toEqual(['Since the last call, 3 tasks were completed and 1 new task was added.', 'Completed: Ship the logo and Fix the page.'])
     expect(r.sections[3].lines.length).toBeLessThanOrEqual(2)
     expect(r.sections[3].lines[0]).toMatch(/^Overdue \d+ days: Late thing\.$/)
-    // events: two items, the recurring one deduped
-    expect(r.sections[4].lines).toEqual(['Coming up: Education Session, on Friday.', 'Coming up: Pizza Party, on Friday.'])
+    // events: three items (soonest first), the recurring one deduped
+    expect(r.sections[4].lines).toEqual(['Coming up: Pizza Party, on Friday.', 'Coming up: Education Session, on Friday.', 'Coming up: Third Event, on Friday.'])
     expect(r.hash).toMatch(/^[0-9a-f]{16}$/)
     expect(r.estSeconds).toBe(estimateSeconds(r.text))
   })
