@@ -19,6 +19,7 @@ import { redactionsNewerThanSummary } from '@/app/lib/calls/recap'
 import { redactedSpeakerNames } from '@/app/lib/calls/redacted-names'
 import { buildUpdatesScript, updatesSettings, type LastCallData, type NewestCall, type ScriptResult, type UpdatesDeps } from './script'
 import { WEEK_MS, type WeekCall } from './crew-calls'
+import { fetchSheetEvents } from './events-sheet'
 import { SCHEDULE_HORIZON_MS, type ScheduledCrewCall } from './schedule'
 
 const API = 'https://discord.com/api/v10'
@@ -170,6 +171,7 @@ export function defaultUpdatesDeps(): UpdatesDeps {
     taskChanges: taskChangesSince,
     openTasks: fetchOpenCrewTasksForCrew,
     upcomingEvents: (now) => upcomingGuildEvents(now),
+    sheetEvents: (_now, sheet) => fetchSheetEvents(sheet),
     now: () => new Date(),
   }
 }

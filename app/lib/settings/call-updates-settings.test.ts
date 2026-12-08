@@ -50,6 +50,8 @@ describe('call updates settings', () => {
       ['calls.updatesCrewCallsPending', false],
       ['calls.updatesScheduleChatEnabled', false],
       ['calls.updatesCalendarUrl', 'https://calendar.pizzadao.xyz'],
+      ['calls.updatesEventsSheetId', '1QiBR-B5mNmSCliSM2-cnekx-X4_1iG3kNUFQnLG6AV8'],
+      ['calls.updatesEventsSheetTab', 'Events'],
       ['calls.updatesReviewNudgeEnabled', false],
       ['calls.updatesReviewNudgeLeadHours', 24],
       ['calls.updatesPrepEnabled', false],

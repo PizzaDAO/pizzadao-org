@@ -227,6 +227,20 @@ export const CALL_UPDATES_SETTINGS = {
     maxLength: 200,
     default: 'https://calendar.pizzadao.xyz',
   }),
+  'calls.updatesEventsSheetId': text({
+    key: 'calls.updatesEventsSheetId',
+    label: 'Updates: events sheet id',
+    help: 'The Google Sheet id (public, the one behind events.pizzadao.xyz) the events section also reads: upcoming events within the week ("Coming up") and events of the past week ("Recently"). Rows with Status Skip, or without a date or name, are ignored. Empty: Discord scheduled events only.',
+    maxLength: 120,
+    default: '1QiBR-B5mNmSCliSM2-cnekx-X4_1iG3kNUFQnLG6AV8',
+  }),
+  'calls.updatesEventsSheetTab': text({
+    key: 'calls.updatesEventsSheetTab',
+    label: 'Updates: events sheet tab',
+    help: 'The tab of the events sheet to read.',
+    maxLength: 100,
+    default: 'Events',
+  }),
   'calls.updatesReviewNudgeEnabled': bool({
     key: 'calls.updatesReviewNudgeEnabled',
     label: 'Updates: nudge about calls still in review',
