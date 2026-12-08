@@ -98,14 +98,14 @@ export default function TeamsPanel({ slug }: { slug: string }) {
             {t("logIn")}
           </Link>
         </p>
+      ) : !view.open ? (
+        <p className="m-0">{t("closed")}</p>
       ) : !view.member ? (
         <p className="m-0">
           <Link href="/join" className={pillInk}>
             {t("joinFirst")}
           </Link>
         </p>
-      ) : !view.open ? (
-        <p className="m-0">{t("closed")}</p>
       ) : (
         <div className={`${paperCard} p-5 grid gap-3`}>
           <p className="m-0 font-semibold">{me?.interest ? (me.interest.lookingForTeam ? t("youLooking") : t("youIn")) : t("areYouIn")}</p>

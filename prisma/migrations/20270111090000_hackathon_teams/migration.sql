@@ -2,7 +2,9 @@
 -- nullable / defaulted columns on the hackathon tables of 20270109090000_hackathons (apply that one first).
 
 -- AlterTable
-ALTER TABLE "Hackathon" ADD COLUMN     "teamMax" INTEGER;
+ALTER TABLE "Hackathon" ADD COLUMN     "postDirty" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "postRefreshUntil" TIMESTAMP(3),
+ADD COLUMN     "teamMax" INTEGER;
 
 -- AlterTable
 ALTER TABLE "HackathonTeam" ADD COLUMN     "lookingFor" TEXT[] DEFAULT ARRAY[]::TEXT[],

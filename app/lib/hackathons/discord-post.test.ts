@@ -344,3 +344,56 @@ describe('team buttons (P4)', () => {
     expect(JSON.stringify(body.components)).toContain('hk:teams:h1')
   })
 })
+
+describe('refresh lease and dirty flag', () => {
+  type Where = { postRefreshUntil?: unknown; OR?: unknown; postDirty?: boolean; postClaimedAt?: unknown }
+  const posted = (over: Record<string, unknown> = {}) => hackathon({ postedAt: now, postMessageId: '888888888888888888', postChannelId: '555555555555555555', postHash: 'old', ...over })
+  const teamsOn = () => {
+    settingsState.set = new Set(['hackathons.postEnabled', 'hackathons.enabled', 'hackathons.teamsEnabled'])
+    Object.assign(settingsState.values, { 'hackathons.enabled': true, 'hackathons.teamsEnabled': true })
+    p.hackathonTeamMember.findMany.mockResolvedValue([])
+    p.hackathonInterest.findMany.mockResolvedValue([])
+  }
+
+  it('another refresh holds the lease: mark dirty and return without touching Discord', async () => {
+    p.hackathon.findUnique.mockResolvedValue(posted())
+    p.hackathon.updateMany.mockImplementation(async ({ where }: { where: Where }) => ({ count: where.OR ? 0 : 1 }))
+    const fetchImpl = vi.fn()
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: false, reason: 'refresh_in_progress' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(p.hackathon.updateMany.mock.calls[0][0]).toEqual({ where: { id: 'h1' }, data: { postDirty: true } })
+  })
+
+  it('a change made meanwhile (dirty at release) renders again with the newer counts', async () => {
+    teamsOn()
+    p.hackathon.findUnique.mockResolvedValue(posted())
+    p.hackathonTeam.count.mockResolvedValueOnce(1).mockResolvedValueOnce(2)
+    let releases = 0
+    p.hackathon.updateMany.mockImplementation(async ({ where }: { where: Where }) => ({ count: where.postDirty === false ? (releases++ === 0 ? 0 : 1) : 1 }))
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: true })
+    const bodies = (fetchImpl.mock.calls as unknown as Array<[string, RequestInit]>).map((c) => JSON.parse(String(c[1].body)).content as string)
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toContain('1 team,')
+    expect(bodies[1]).toContain('2 teams,')
+  })
+
+  it('counts that cannot be read never reach Discord (no "0 teams" post); the lease is released, dirty kept', async () => {
+    teamsOn()
+    p.hackathon.findUnique.mockResolvedValue(posted())
+    p.hackathon.updateMany.mockImplementation(async () => ({ count: 1 }))
+    p.hackathonTeam.count.mockRejectedValue(new Error('db down'))
+    const fetchImpl = vi.fn()
+    expect(await refreshPostedHackathon('h1', { env: prod, fetchImpl: fetchImpl as never, now })).toEqual({ edited: false, reason: 'counts_unavailable' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(p.hackathon.updateMany.mock.calls.at(-1)![0]).toEqual({ where: { id: 'h1' }, data: { postRefreshUntil: null, postDirty: true } })
+  })
+
+  it('never holds a transaction or a lock around the Discord call', async () => {
+    p.hackathon.findUnique.mockResolvedValue(posted())
+    p.hackathon.updateMany.mockImplementation(async () => ({ count: 1 }))
+    await refreshPostedHackathon('h1', { env: prod, fetchImpl: vi.fn(async () => new Response('{}', { status: 200 })) as never, now })
+    expect((prisma as unknown as { $transaction: ReturnType<typeof vi.fn> }).$transaction).not.toHaveBeenCalled()
+  })
+})
+

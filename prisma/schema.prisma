@@ -3840,6 +3840,10 @@ model Hackathon {
   postedAt           DateTime?
   postHash           String?             @db.VarChar(64)
   postError          String?             @db.VarChar(300)
+  /// Lease of the post refresh in progress (app/lib/hackathons/discord-post.ts refreshPostedHackathon).
+  postRefreshUntil   DateTime?
+  /// Something changed while a refresh held the lease: the holder renders again.
+  postDirty          Boolean             @default(false)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   sightings          HackathonSighting[]

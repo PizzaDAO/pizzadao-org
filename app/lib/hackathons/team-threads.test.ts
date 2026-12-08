@@ -47,6 +47,7 @@ beforeEach(() => {
   createPrivateThread.mockResolvedValue({ ok: true, threadId: '777777777777777777' })
   // The roster read after the thread is stored: unchanged by default.
   p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }, { discordId: B }])
+  p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'ACTIVE' })
 })
 
 describe('gates: nothing reaches Discord unless everything is on', () => {
@@ -86,6 +87,25 @@ describe('creating the team thread', () => {
     expect(r).toMatchObject({ state: 'ok', created: true })
     expect(threads.addThreadMember.mock.calls).toEqual([['777777777777777777', C, expect.objectContaining({ botToken: 'tok' })]])
     expect(threads.removeThreadMember.mock.calls).toEqual([['777777777777777777', B, expect.objectContaining({ botToken: 'tok' })]])
+  })
+
+  it('reconcile re-checks each person right before adding them (someone who left since is skipped)', async () => {
+    const C = '333333333333333333'
+    p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }, { discordId: B }, { discordId: C }])
+    p.hackathonTeamMember.findUnique.mockResolvedValue({ status: 'LEFT' })
+    await syncTeamThread(T, { add: [A] }, { env: prod })
+    expect(threads.addThreadMember).not.toHaveBeenCalled()
+  })
+
+  it('a thread made but not finished (ok:false with a thread id) is still reconciled with the roster', async () => {
+    createPrivateThread.mockResolvedValue({ ok: false, reason: 'add_member_http_403', threadId: '888888888888888888' })
+    const C = '333333333333333333'
+    p.hackathonTeamMember.findMany.mockResolvedValue([{ discordId: A }, { discordId: C }])
+    expect((await syncTeamThread(T, { add: [A] }, { env: prod })).state).toBe('failed')
+    expect((threads.addThreadMember.mock.calls as unknown as string[][]).map((c) => [c[0], c[1]])).toEqual([
+      ['888888888888888888', A],
+      ['888888888888888888', C],
+    ])
   })
 
   it('an uncertain earlier attempt is never retried blindly', async () => {
