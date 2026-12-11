@@ -9,16 +9,17 @@ const SETTINGS: JobSettings = {
   rules,
   recentActiveDays: 60,
   assignPerRun: 100,
+  reuseApproved: false,
   generate: { perRun: 10, dailyMax: 50, monthlyBudgetUsd: 25, costCents: 10 },
 }
 
 type Cand = { id: string; yes: number; no: number; traits: unknown }
 
-/** In-memory store with the same uniqueness semantics as the database (one member per image and vice versa). */
+/** In-memory store with the same uniqueness semantics as the database (one image per member; an image is held by one member unless the claim allows sharing). */
 function fakeStore(init: { cands?: Cand[]; needy?: NeedyMember[]; assigned?: Array<[string, string]>; active?: string[]; obsolete?: string[]; usage?: { last24h: number; monthSpentCents: number } }) {
   const cands = new Map((init.cands ?? []).map((c) => [c.id, c]))
   const byMember = new Map<string, string>(init.assigned ?? [])
-  const byImage = new Map<string, string>([...byMember].map(([m, c]) => [c, m]))
+  const uses = (id: string) => [...byMember.values()].filter((c) => c === id).length
   const usage = { ...(init.usage ?? { last24h: 0, monthSpentCents: 0 }) }
   const finished: Array<{ id: number; status: string; patch: unknown }> = []
   let genId = 0
@@ -33,7 +34,6 @@ function fakeStore(init: { cands?: Cand[]; needy?: NeedyMember[]; assigned?: Arr
     async unassign(memberId, candidateId) {
       if (byMember.get(memberId) !== candidateId) return false
       byMember.delete(memberId)
-      byImage.delete(candidateId)
       return true
     },
     async obsoleteAssignments() {
@@ -43,7 +43,10 @@ function fakeStore(init: { cands?: Cand[]; needy?: NeedyMember[]; assigned?: Arr
       return [...byMember].map(([memberId, candidateId]) => ({ memberId, candidateId }))
     },
     async unassignedCandidates() {
-      return [...cands.values()].filter((c) => !byImage.has(c.id))
+      return [...cands.values()].filter((c) => uses(c.id) === 0)
+    },
+    async candidateUses() {
+      return [...cands.values()].map((c) => ({ ...c, uses: uses(c.id) }))
     },
     async needyMembers() {
       return (init.needy ?? []).filter((m) => !byMember.has(m.memberId))
@@ -51,11 +54,10 @@ function fakeStore(init: { cands?: Cand[]; needy?: NeedyMember[]; assigned?: Arr
     async recentlyActive() {
       return new Set(init.active ?? [])
     },
-    async claim(memberId, candidateId) {
+    async claim(memberId, candidateId, _source, allowShared = false) {
       await Promise.resolve() // yield: lets two concurrent runs interleave before the check
-      if (byImage.has(candidateId) || byMember.has(memberId)) return false
+      if ((!allowShared && uses(candidateId) > 0) || byMember.has(memberId)) return false
       byMember.set(memberId, candidateId)
-      byImage.set(candidateId, memberId)
       return true
     },
     async generationUsage() {
@@ -292,5 +294,47 @@ describe('runDefaultPfpJob', () => {
     expect(r.reassigned).toBe(1)
     expect(r.assignedGenerated).toBe(1)
     expect(store._byMember.get('m0')).toMatch(/^gen/)
+  })
+
+  it('reuse off: an empty pool never repeats an image (generates instead)', async () => {
+    const store = fakeStore({ cands: [approved('c1')], needy: members(3) })
+    const d = deps(store)
+    const r = await runDefaultPfpJob(d, 'BASE')
+    expect(r.assignedFromPool).toBe(1)
+    expect(r.assignedGenerated).toBe(2)
+    expect(new Set(store._byMember.values()).size).toBe(3)
+  })
+
+  it('reuse on: an empty pool repeats approved images, spread evenly, no generation', async () => {
+    const store = fakeStore({ cands: [approved('a'), approved('b'), approved('c')], needy: members(8) , assigned: [['h0', 'a']] })
+    const d = deps(store, { settings: { ...SETTINGS, reuseApproved: true }, rnd: () => 0.5 })
+    const r = await runDefaultPfpJob(d, 'BASE')
+    expect(r.assignedFromPool).toBe(8)
+    expect(r.assignedGenerated).toBe(0)
+    expect(d.generateImage).not.toHaveBeenCalled()
+    const counts = ['a', 'b', 'c'].map((id) => [...store._byMember.values()].filter((c) => c === id).length)
+    expect(counts.reduce((x, y) => x + y, 0)).toBe(9)
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1)
+  })
+
+  it('reuse on: never repeats an unapproved or voted-down image, and still generates when nothing is approved', async () => {
+    const store = fakeStore({ cands: [{ id: 'down', yes: 0, no: 2, traits: { round: 1 } }], needy: members(2) })
+    const d = deps(store, { settings: { ...SETTINGS, reuseApproved: true } })
+    const r = await runDefaultPfpJob(d, 'BASE')
+    expect(r.assignedGenerated).toBe(2)
+    expect([...store._byMember.values()]).not.toContain('down')
+  })
+
+  it('a voted-down image releases every member holding it', async () => {
+    const store = fakeStore({
+      cands: [{ id: 'bad', yes: 0, no: 2, traits: { round: 1 } }, approved('good')],
+      assigned: [['m0', 'bad'], ['m1', 'bad'], ['m2', 'good']],
+    })
+    const d = deps(store, { settings: { ...SETTINGS, reuseApproved: true } })
+    const r = await runDefaultPfpJob(d, 'BASE')
+    expect(r.reassigned).toBe(2)
+    expect([...store._byMember.values()]).not.toContain('bad')
+    expect(d.invalidate).toHaveBeenCalledWith('m0')
+    expect(d.invalidate).toHaveBeenCalledWith('m1')
   })
 })

@@ -294,6 +294,7 @@ describe('settings registry', () => {
       ['pfp.restyleRefusalDailyLimit', 3],
       ['pfp.restyleCostCents', 20],
       ['defaultPfp.assignEnabled', false],
+      ['defaultPfp.reuseApproved', false],
       ['defaultPfp.minYesVotes', 1],
       ['defaultPfp.votedDownMargin', 1],
       ['defaultPfp.recentActiveDays', 60],

@@ -49,7 +49,7 @@ export default async function AdminDefaultPfpPage() {
         ["Members with their own dough ball", String(s.assigned)],
         ["  from the approved pool", String(s.assignedFromPool)],
         ["  generated on demand", String(s.assignedGenerated)],
-        ["Approved images left in the pool", String(s.poolRemaining)],
+        [s.reuseApproved ? "Approved images available (reused at random)" : "Approved images left in the pool", String(s.poolRemaining)],
         ["Images generated this month", String(s.generatedThisMonth)],
         ["Estimated spend this month", `$${(s.spendCentsThisMonth / 100).toFixed(2)} of $${s.budgetUsd}`],
       ]

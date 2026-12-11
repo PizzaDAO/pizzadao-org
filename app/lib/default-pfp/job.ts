@@ -3,8 +3,9 @@
 // Also takes images away from members when the image was voted down, so they are given another.
 //
 // All I/O is behind `JobDeps` (see store.ts for the real one) so the logic is testable without a
-// database, OpenAI or Blob. Uniqueness is enforced by `store.claim` (advisory lock plus the unique
-// constraint on candidateId); a lost race just moves on to the next image.
+// database, OpenAI or Blob. Uniqueness is enforced by `store.claim` (advisory lock; the memberId primary key
+// is the backstop); a lost race just moves on to the next image.
+// With `reuseApproved` on, an empty pool falls back to handing out approved images again (least-used first).
 import {
   generationAllowance,
   isAssignable,
@@ -22,6 +23,8 @@ export interface JobSettings {
   rules: VoteRules
   recentActiveDays: number
   assignPerRun: number
+  /** When the pool is empty, give approved images out again instead of generating. */
+  reuseApproved: boolean
   generate: GenerateSettings
 }
 
@@ -55,8 +58,10 @@ export interface JobDeps {
     needyMembers(): Promise<NeedyMember[]>
     /** Discord ids that logged in, joined a call or posted on Discord since `since`. */
     recentlyActive(since: Date): Promise<Set<string>>
-    /** Assign atomically; false when the image or the member was taken meanwhile. */
-    claim(memberId: string, candidateId: string, source: 'pool' | 'generated'): Promise<boolean>
+    /** Every image in the dough-ball set with its vote tally and how many members hold it. */
+    candidateUses(): Promise<Array<PoolCandidate & { uses: number }>>
+    /** Assign atomically; false when the member already has one, or (unless `allowShared`) the image was taken meanwhile. */
+    claim(memberId: string, candidateId: string, source: 'pool' | 'generated', allowShared?: boolean): Promise<boolean>
     generationUsage(now: Date): Promise<GenerateUsage>
     /** Book one generation against the caps (under a lock). Null when a cap is reached. */
     reserveGeneration(s: GenerateSettings, now: Date): Promise<number | null>
@@ -147,6 +152,27 @@ export async function runDefaultPfpJob(deps: JobDeps, baseDescription: string): 
       }
     }
     if (!done) waiting.push(m)
+  }
+
+  // 3b. Pool empty and reuse allowed: hand out approved images again, picking among the least used.
+  if (waiting.length > 0 && settings.reuseApproved) {
+    const reusable = (await store.candidateUses()).filter((c) => isAssignable(c, settings.rules))
+    const stillWaiting = waiting.splice(0)
+    for (const m of stillWaiting) {
+      if (reusable.length === 0) {
+        waiting.push(m) // nothing approved at all: fall through to generation
+        continue
+      }
+      const min = Math.min(...reusable.map((c) => c.uses))
+      const least = reusable.filter((c) => c.uses === min)
+      const c = least[Math.floor(deps.rnd() * least.length) % least.length]
+      // A failed claim means the member already has one or the image was deleted: skip, the next run retries.
+      if (await store.claim(m.memberId, c.id, 'pool', true)) {
+        c.uses++
+        result.assignedFromPool++
+        deps.invalidate(m.memberId)
+      }
+    }
   }
 
   // 4. Pool exhausted: generate, within the per-run, daily and monthly caps.
