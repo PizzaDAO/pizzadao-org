@@ -166,11 +166,14 @@ export async function runDefaultPfpJob(deps: JobDeps, baseDescription: string): 
       const min = Math.min(...reusable.map((c) => c.uses))
       const least = reusable.filter((c) => c.uses === min)
       const c = least[Math.floor(deps.rnd() * least.length) % least.length]
-      // A failed claim means the member already has one or the image was deleted: skip, the next run retries.
+      // A failed claim means the member already has one or the image was deleted: drop the image for this run
+      // so one deleted image cannot block everyone after it; the next run retries.
       if (await store.claim(m.memberId, c.id, 'pool', true)) {
         c.uses++
         result.assignedFromPool++
         deps.invalidate(m.memberId)
+      } else {
+        reusable.splice(reusable.indexOf(c), 1)
       }
     }
   }

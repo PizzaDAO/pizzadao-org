@@ -148,6 +148,7 @@ export const TOGGLES = {
   'pfp.unlockedDmEnabled': { env: 'PFP_UNLOCKED_DM_ENABLED', legacy: ON_WORDS },
   'pfp.readyDmEnabled': { env: 'PFP_READY_DM_ENABLED', legacy: ON_WORDS },
   'defaultPfp.assignEnabled': { env: 'DEFAULT_PFP_ASSIGN_ENABLED', legacy: ON_WORDS },
+  'defaultPfp.reuseApproved': { env: 'DEFAULT_PFP_REUSE_APPROVED', legacy: ON_WORDS },
   'pfp.outfitOverlayEnabled': { env: 'PFP_OUTFIT_OVERLAY_ENABLED', legacy: ON_WORDS },
   'portrait.enabled': { env: 'MAFIA_PORTRAIT_ENABLED', legacy: (raw) => raw === '1' },
   // On unless the env var is an explicit off: weapon check after each portrait, and PizzaDAO PFPs sent as style references.

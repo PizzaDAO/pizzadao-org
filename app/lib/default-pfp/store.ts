@@ -34,7 +34,7 @@ export async function loadJobSettings(): Promise<JobSettings> {
     getSetting('defaultPfp.votedDownMargin'),
     getSetting('defaultPfp.recentActiveDays'),
     getSetting('defaultPfp.assignPerRun'),
-    getSetting('defaultPfp.reuseApproved'),
+    toggleEnabled('defaultPfp.reuseApproved'),
     getSetting('defaultPfp.generatePerRun'),
     getSetting('defaultPfp.generateDailyMax'),
     getSetting('defaultPfp.generateMonthlyBudgetUsd'),
