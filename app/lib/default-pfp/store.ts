@@ -28,12 +28,13 @@ const tally = (votes: Array<{ vote: 'YES' | 'NO' }>) => ({
 })
 
 export async function loadJobSettings(): Promise<JobSettings> {
-  const [enabled, minYesVotes, votedDownMargin, recentActiveDays, assignPerRun, perRun, dailyMax, monthlyBudgetUsd, costCents] = await Promise.all([
+  const [enabled, minYesVotes, votedDownMargin, recentActiveDays, assignPerRun, reuseApproved, perRun, dailyMax, monthlyBudgetUsd, costCents] = await Promise.all([
     toggleEnabled('defaultPfp.assignEnabled'),
     getSetting('defaultPfp.minYesVotes'),
     getSetting('defaultPfp.votedDownMargin'),
     getSetting('defaultPfp.recentActiveDays'),
     getSetting('defaultPfp.assignPerRun'),
+    toggleEnabled('defaultPfp.reuseApproved'),
     getSetting('defaultPfp.generatePerRun'),
     getSetting('defaultPfp.generateDailyMax'),
     getSetting('defaultPfp.generateMonthlyBudgetUsd'),
@@ -44,6 +45,7 @@ export async function loadJobSettings(): Promise<JobSettings> {
     rules: { minYesVotes, votedDownMargin },
     recentActiveDays,
     assignPerRun,
+    reuseApproved,
     generate: { perRun, dailyMax, monthlyBudgetUsd, costCents },
   }
 }
@@ -100,10 +102,18 @@ export function prismaStore(): JobDeps['store'] {
 
     async unassignedCandidates() {
       const rows = await prisma.imageReviewCandidate.findMany({
-        where: { set: { slug: DOUGH_BALL_SET_SLUG }, defaultPfpAssignment: null },
+        where: { set: { slug: DOUGH_BALL_SET_SLUG }, defaultPfpAssignments: { none: {} } },
         select: { id: true, traits: true, votes: { select: { vote: true } } },
       })
       return rows.map((r) => ({ id: r.id, traits: r.traits, ...tally(r.votes) }))
+    },
+
+    async candidateUses() {
+      const rows = await prisma.imageReviewCandidate.findMany({
+        where: { set: { slug: DOUGH_BALL_SET_SLUG } },
+        select: { id: true, traits: true, votes: { select: { vote: true } }, _count: { select: { defaultPfpAssignments: true } } },
+      })
+      return rows.map((r) => ({ id: r.id, traits: r.traits, ...tally(r.votes), uses: r._count.defaultPfpAssignments }))
     },
 
     async needyMembers() {
@@ -124,13 +134,13 @@ export function prismaStore(): JobDeps['store'] {
       return new Set([...calls, ...logins, ...discord].map((r) => r.discordId))
     },
 
-    async claim(memberId, candidateId, source) {
+    async claim(memberId, candidateId, source, allowShared = false) {
       try {
         return await prisma.$transaction(async (tx) => {
           // One global lock: assignments are cheap, and this makes the check-then-insert below atomic.
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('default-pfp:assign'))`
           const [imageTaken, memberHas] = await Promise.all([
-            tx.defaultPfpAssignment.findUnique({ where: { candidateId }, select: { memberId: true } }),
+            allowShared ? null : tx.defaultPfpAssignment.findFirst({ where: { candidateId }, select: { memberId: true } }),
             tx.defaultPfpAssignment.findUnique({ where: { memberId }, select: { candidateId: true } }),
           ])
           if (imageTaken || memberHas) return false
@@ -138,7 +148,7 @@ export function prismaStore(): JobDeps['store'] {
           return true
         })
       } catch (e) {
-        // The unique constraint is the backstop (P2002), and a deleted candidate fails the FK (P2003).
+        // The memberId primary key is the backstop (P2002), and a deleted candidate fails the FK (P2003).
         if (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === 'P2002' || e.code === 'P2003')) return false
         throw e
       }
@@ -243,7 +253,9 @@ export interface DefaultPfpSummary {
   assigned: number
   assignedFromPool: number
   assignedGenerated: number
+  /** Images a waiting member can still get: unassigned ones, or every approved one when reuse is on. */
   poolRemaining: number
+  reuseApproved: boolean
   generatedThisMonth: number
   spendCentsThisMonth: number
   budgetUsd: number
@@ -256,7 +268,7 @@ export async function loadDefaultPfpSummary(now = new Date()): Promise<DefaultPf
   const [assigned, bySource, pool, usage, generated] = await Promise.all([
     prisma.defaultPfpAssignment.count(),
     prisma.defaultPfpAssignment.groupBy({ by: ['source'], _count: { _all: true } }),
-    store.unassignedCandidates(),
+    settings.reuseApproved ? store.candidateUses() : store.unassignedCandidates(),
     store.generationUsage(now),
     prisma.defaultPfpGeneration.count({ where: { status: 'ok', createdAt: { gte: startOfUtcMonth(now) } } }),
   ])
@@ -265,6 +277,7 @@ export async function loadDefaultPfpSummary(now = new Date()): Promise<DefaultPf
     assigned,
     assignedFromPool: src('pool'),
     assignedGenerated: src('generated'),
+    reuseApproved: settings.reuseApproved,
     poolRemaining: pool.filter((c) => isAssignable(c, settings.rules)).length,
     generatedThisMonth: generated,
     spendCentsThisMonth: usage.monthSpentCents,

@@ -3659,7 +3659,7 @@ model ImageReviewCandidate {
   position  Int
   createdAt DateTime          @default(now())
   votes     ImageReviewVote[]
-  defaultPfpAssignment DefaultPfpAssignment?
+  defaultPfpAssignments DefaultPfpAssignment[]
 
   @@index([setId, position])
 }
@@ -3676,15 +3676,17 @@ model ImageReviewVote {
   @@index([discordId])
 }
 
-/// A member's own dough-ball picture (the default PFP for members without one). One image per member
-/// and one member per image (candidateId is unique). Deleting the candidate drops the assignment so
+/// A member's own dough-ball picture (the default PFP for members without one). One image per member;
+/// an image may go to many members once the approved ones run out (defaultPfp.reuseApproved). Deleting the candidate drops the assignment so
 /// the member falls back and is reassigned by the job. No FK to Member on purpose (ids are sheet ids).
 model DefaultPfpAssignment {
   memberId    String               @id
-  candidateId String               @unique
+  candidateId String
   candidate   ImageReviewCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
   source      String               @db.VarChar(16) // pool | generated
   assignedAt  DateTime             @default(now())
+
+  @@index([candidateId])
 }
 
 /// One on-demand dough-ball generation (cost control and audit). costCents is an estimate booked

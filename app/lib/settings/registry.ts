@@ -2399,6 +2399,13 @@ export const SETTINGS = {
     help: 'The hourly job gives each member without a picture of their own a unique approved dough ball (from the image review), and generates new ones when the approved ones run out (that spends OpenAI credit, within the limits below). The DEFAULT_PFP_ASSIGN_ENABLED env var set to off always wins.',
     confirmOn: 'Members without a PFP start getting their own dough ball, and new ones are generated on demand (spends OpenAI credit within the daily cap and monthly budget).',
   }),
+  'defaultPfp.reuseApproved': boolSetting({
+    key: 'defaultPfp.reuseApproved',
+    area: 'features',
+    label: 'Dough ball: reuse approved pictures',
+    help: 'When every approved dough ball is taken, hand out approved ones again at random (the least-used first) instead of generating new ones. Several members then share the same picture.',
+    default: false,
+  }),
   'defaultPfp.minYesVotes': intSetting({
     key: 'defaultPfp.minYesVotes',
     area: 'features',
