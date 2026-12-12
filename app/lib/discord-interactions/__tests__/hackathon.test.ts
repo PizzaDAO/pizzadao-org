@@ -98,9 +98,9 @@ describe('/hackathon', () => {
     expect(r.data?.choices).toEqual([{ name: 'Pizza Hack', value: H }])
   })
 
-  it('is defined but not registered yet (registering is a separate rollout step)', () => {
+  it('is registered with the other commands', () => {
     expect(HACKATHON_COMMAND.name).toBe('hackathon')
-    expect(PEP_COMMANDS.map((c) => c.name as string)).not.toContain('hackathon')
+    expect(PEP_COMMANDS.map((c) => c.name as string)).toContain('hackathon')
   })
 })
 
