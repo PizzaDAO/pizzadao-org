@@ -10,8 +10,10 @@ import { isNeedsLinkKey } from './url-key'
 const iso = (d: Date | null) => (d ? d.toISOString() : null)
 
 /** Discord jump link for a stored sourceRef (discord:<channel>:<message>), for reviewers only. */
-export function discordJumpLink(sourceRef: string, guildId: string | undefined): string | null {
+export function discordJumpLink(sourceRef: string, guildId: string | undefined, privateChannelIds: readonly string[] = []): string | null {
   const m = /^discord:(\d{5,25}):(\d{5,25})$/.exec(sourceRef)
+  // Reviewers see only the link and title of a hackathon from a private channel, not where it was posted.
+  if (m && privateChannelIds.includes(m[1])) return null
   return m && guildId && /^\d{5,25}$/.test(guildId) ? `https://discord.com/channels/${guildId}/${m[1]}/${m[2]}` : null
 }
 
@@ -20,6 +22,7 @@ const sightingSelect = { source: true, sourceRef: true, sourceUrl: true, excerpt
 export async function getAdminOverview(env: Record<string, string | undefined> = process.env) {
   const settings = await loadSettings()
   const guildId = env.DISCORD_GUILD_ID
+  const privateChannelIds = settings.get('hackathons.privateWatchChannelIds')
   const [candidates, approved, rejected, states] = await Promise.all([
     prisma.hackathon.findMany({ where: { status: 'CANDIDATE' }, orderBy: { createdAt: 'desc' }, take: 100, include: { sightings: { select: sightingSelect, orderBy: { seenAt: 'desc' }, take: 5 } } }),
     prisma.hackathon.findMany({ where: { status: 'APPROVED' }, orderBy: [{ submissionEndsAt: 'asc' }, { createdAt: 'desc' }], take: 100, include: { teams: { select: { id: true, name: true, projectName: true, confirmedAt: true } } } }),
@@ -64,7 +67,7 @@ export async function getAdminOverview(env: Record<string, string | undefined> =
       teamMax: h.teamMax,
       confidence: h.aiConfidence,
       createdAt: h.createdAt.toISOString(),
-      sightings: h.sightings.map((s) => ({ source: s.source, excerpt: s.excerpt, link: s.sourceUrl ?? discordJumpLink(s.sourceRef, guildId), spottedBy: s.byDiscordId, seenAt: s.seenAt.toISOString() })),
+      sightings: h.sightings.map((s) => ({ source: s.source, excerpt: s.excerpt, link: s.sourceUrl ?? discordJumpLink(s.sourceRef, guildId, privateChannelIds), spottedBy: s.byDiscordId, seenAt: s.seenAt.toISOString() })),
       similar: similarTo({ id: h.id, title: h.title, startsAt: h.startsAt }, pool).map((o) => ({ id: o.id, title: o.title })),
     })),
     approved: approved.map((h) => ({

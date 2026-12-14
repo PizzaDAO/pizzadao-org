@@ -151,7 +151,7 @@ describe('runDiscordSource', () => {
       const data = p.hackathon.create.mock.calls[0][0].data
       const sighting = data.sightings.create[0]
       expect(sighting.excerpt).toBeNull()
-      expect(sighting).toMatchObject({ source: 'DISCORD', byDiscordId: '42' })
+      expect(sighting).toMatchObject({ source: 'DISCORD', byDiscordId: null })
       expect(data).toMatchObject({ title: 'Sample Chain Hack', kind: 'HACKATHON', summary: null, prizeText: null, organizer: null, location: null, online: null, tags: [] })
       expect(data.startsAt).toEqual(new Date('2026-12-20T00:00:00Z'))
       const persisted = JSON.stringify([...p.hackathon.create.mock.calls, ...p.hackathonSighting.upsert.mock.calls, ...p.hackathonSighting.create.mock.calls, ...p.hackathonEvent.create.mock.calls, ...p.hackathonSourceState.upsert.mock.calls])
@@ -179,5 +179,13 @@ describe('runDiscordSource', () => {
     const r = await runDiscordSource(ctx({ fetchImpl }), [CH], 'token')
     expect(r.ok).toBe(false)
     expect(p.hackathonSourceState.upsert.mock.calls.at(-1)![0].update.lastError).toMatch(/channel unreadable/)
+  })
+})
+
+describe('discordJumpLink', () => {
+  it('links public sightings and hides where a private one was posted', async () => {
+    const { discordJumpLink } = await import('../admin-view')
+    expect(discordJumpLink('discord:111111:222222', '999999')).toBe('https://discord.com/channels/999999/111111/222222')
+    expect(discordJumpLink('discord:111111:222222', '999999', ['111111'])).toBeNull()
   })
 })

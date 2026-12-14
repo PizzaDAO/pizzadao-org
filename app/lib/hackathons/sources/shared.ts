@@ -132,15 +132,17 @@ export async function ingestText(
     sourceRef: input.sourceRef,
     sourceUrl: input.sourceUrl ?? null,
     excerpt: input.private ? null : input.excerpt,
-    byDiscordId: input.byDiscordId ?? null,
+    byDiscordId: input.private ? null : (input.byDiscordId ?? null),
     extracted: { kind: fields.kind, confidence: fields.confidence ?? null },
   })
   return true
 }
 
-/** From a private post only the link, title, dates and kind survive: free text the model took from the message is dropped. */
+const PRIVATE_TITLE_MAX = 80
+
+/** From a private post only the link, title, dates and kind survive: free text the model took from the message is dropped, and the title is kept short. */
 export function publicFieldsOnly(f: CandidateFields): CandidateFields {
-  return { title: f.title, url: f.url, kind: f.kind, startsAt: f.startsAt ?? null, endsAt: f.endsAt ?? null, registrationEndsAt: f.registrationEndsAt ?? null, submissionEndsAt: f.submissionEndsAt ?? null, confidence: f.confidence ?? null }
+  return { title: f.title.slice(0, PRIVATE_TITLE_MAX), url: f.url, kind: f.kind, startsAt: f.startsAt ?? null, endsAt: f.endsAt ?? null, registrationEndsAt: f.registrationEndsAt ?? null, submissionEndsAt: f.submissionEndsAt ?? null, confidence: f.confidence ?? null }
 }
 
 export const shortExcerpt = (text: string, n = 300) => text.replace(/\s+/g, ' ').trim().slice(0, n)
