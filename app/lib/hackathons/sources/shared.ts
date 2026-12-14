@@ -75,7 +75,7 @@ export async function ingestOne(ctx: SourceCtx, result: SourceResult, fields: Ca
 export async function ingestText(
   ctx: SourceCtx,
   result: SourceResult,
-  input: { text: string; links: string[]; source: HackathonSource; sourceRef: string; sourceUrl?: string | null; excerpt: string; byDiscordId?: string | null },
+  input: { text: string; links: string[]; source: HackathonSource; sourceRef: string; sourceUrl?: string | null; excerpt: string; byDiscordId?: string | null; private?: boolean },
   modelCalls: { n: number },
 ): Promise<boolean> {
   if (result.queued >= ctx.maxNew) return false
@@ -95,7 +95,8 @@ export async function ingestText(
     return true
   }
   modelCalls.n++
-  const fields = await (ctx.extract ?? extractHackathon)({ text: input.text, links: input.links, model: ctx.model, now: ctx.now, budgetMs })
+  const raw = await (ctx.extract ?? extractHackathon)({ text: input.text, links: input.links, model: ctx.model, now: ctx.now, budgetMs, private: input.private })
+  const fields = raw !== 'error' && raw && input.private ? publicFieldsOnly(raw) : raw
   if (fields === 'error') {
     // The model failed: leave the post unmarked and STOP, so the caller keeps its cursor before this post and the
     // next run tries it again (nothing after it is read past it).
@@ -130,11 +131,18 @@ export async function ingestText(
     source: input.source,
     sourceRef: input.sourceRef,
     sourceUrl: input.sourceUrl ?? null,
-    excerpt: input.excerpt,
-    byDiscordId: input.byDiscordId ?? null,
+    excerpt: input.private ? null : input.excerpt,
+    byDiscordId: input.private ? null : (input.byDiscordId ?? null),
     extracted: { kind: fields.kind, confidence: fields.confidence ?? null },
   })
   return true
+}
+
+const PRIVATE_TITLE_MAX = 80
+
+/** From a private post only the link, title, dates and kind survive: free text the model took from the message is dropped, and the title is kept short. */
+export function publicFieldsOnly(f: CandidateFields): CandidateFields {
+  return { title: f.title.slice(0, PRIVATE_TITLE_MAX), url: f.url, kind: f.kind, startsAt: f.startsAt ?? null, endsAt: f.endsAt ?? null, registrationEndsAt: f.registrationEndsAt ?? null, submissionEndsAt: f.submissionEndsAt ?? null, confidence: f.confidence ?? null }
 }
 
 export const shortExcerpt = (text: string, n = 300) => text.replace(/\s+/g, ' ').trim().slice(0, n)

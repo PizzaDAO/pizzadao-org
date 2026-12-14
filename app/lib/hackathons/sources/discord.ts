@@ -1,6 +1,7 @@
 /**
  * Hackathon links in the Discord channels an admin chose to watch (hackathons.watchChannelIds): public
- * channels only, read-only, newest messages since a cursor. Only a short excerpt of a message that passes
+ * channels only, plus the private ones listed in hackathons.privateWatchChannelIds (of those only the link,
+ * title, dates and kind are kept, never any message text). Read-only, newest messages since a cursor. Only a short excerpt of a message that passes
  * the prefilter is ever kept; bots and webhooks are skipped. Needs the bot's Message Content intent (the
  * recorder bot already has it).
  */
@@ -67,14 +68,17 @@ async function getJson(ctx: SourceCtx, token: string, path: string): Promise<{ s
   }
 }
 
-export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly string[], token: string | undefined): Promise<SourceResult> {
+export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly string[], token: string | undefined, privateChannelIds: readonly string[] = []): Promise<SourceResult> {
   const result = emptyResult('discord')
   if (!token) {
     result.ok = false
     result.error = 'discord_not_configured'
     return result
   }
-  if (channelIds.length === 0) {
+  // Private channels are read on their own list; a channel on both lists is treated as private.
+  const privateIds = new Set(privateChannelIds)
+  const allIds = [...new Set([...channelIds, ...privateChannelIds])]
+  if (allIds.length === 0) {
     result.notes = ['no channels are watched']
     return result
   }
@@ -89,7 +93,8 @@ export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly stri
     }
     return everyoneByGuild.get(guildId) ?? null
   }
-  for (const channelId of channelIds) {
+  for (const channelId of allIds) {
+    const isPrivate = privateIds.has(channelId)
     // One channel needs two small requests before any message is read.
     if (result.queued >= ctx.maxNew) break
     if (timeLeft(ctx) < 10_000) {
@@ -107,9 +112,9 @@ export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly stri
       } else if (channel.type === undefined || !READABLE_TYPES.has(channel.type)) {
         channelError = 'not a text channel (threads and forums are never read)'
       } else {
-        // Fail closed: the channel must be provably visible to @everyone.
-        const perms = channel.guild_id ? await everyonePerms(channel.guild_id) : null
-        if (perms === null || !everyoneCanView(channel, perms)) channelError = 'private channel or permissions unreadable: not read'
+        // Fail closed: the channel must be provably visible to @everyone, unless an admin listed it as private.
+        const perms = isPrivate ? '' : channel.guild_id ? await everyonePerms(channel.guild_id) : null
+        if (!isPrivate && (perms === null || !everyoneCanView(channel, perms))) channelError = 'private channel or permissions unreadable: not read'
       }
       if (channelError) {
         errors.push(`${channelId}: ${channelError}`)
@@ -143,7 +148,7 @@ export async function runDiscordSource(ctx: SourceCtx, channelIds: readonly stri
           const go = await ingestText(
             ctx,
             result,
-            { text, links: pf.links, source: 'DISCORD', sourceRef: `discord:${channelId}:${m.id}`, sourceUrl: null, excerpt: shortExcerpt(text), byDiscordId: m.author.id },
+            { text, links: pf.links, source: 'DISCORD', sourceRef: `discord:${channelId}:${m.id}`, sourceUrl: null, excerpt: isPrivate ? '' : shortExcerpt(text), byDiscordId: m.author.id, private: isPrivate },
             modelCalls,
           )
           if (!go) {

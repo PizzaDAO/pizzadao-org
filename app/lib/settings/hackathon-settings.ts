@@ -68,6 +68,17 @@ const watchChannels: SettingDef<string[]> = {
   input: { type: 'stringList', maxItems: 20, maxLength: 25 },
 }
 
+const privateWatchChannels: SettingDef<string[]> = {
+  key: 'hackathons.privateWatchChannelIds',
+  area: 'hackathons',
+  label: 'Private Discord channels the finder may read',
+  help: 'Channel ids, one per line. Private channels the finder may read; only the hackathon link and title found there are kept, never the message text. Read on their own (they need not also be in the watch list). Only these ids are exempt: every other private channel is still refused. Empty: no private channel is read.',
+  schema: z.array(SNOWFLAKE).max(20),
+  default: [],
+  onReadFailure: { value: [] },
+  input: { type: 'stringList', maxItems: 20, maxLength: 25 },
+}
+
 const telegramChannels: SettingDef<string[]> = {
   key: 'hackathons.telegramChannels',
   area: 'hackathons',
@@ -185,6 +196,7 @@ export const HACKATHON_SETTINGS = {
     'The site will start reading Devfolio\'s public hackathon list.',
   ),
   'hackathons.watchChannelIds': watchChannels,
+  'hackathons.privateWatchChannelIds': privateWatchChannels,
   'hackathons.telegramChannels': telegramChannels,
   'hackathons.rssFeeds': rssFeeds,
   'hackathons.pingRoleAllowlist': pingAllowlist,

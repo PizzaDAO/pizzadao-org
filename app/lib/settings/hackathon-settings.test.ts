@@ -42,6 +42,7 @@ describe('hackathon settings', () => {
 
   it('nothing is watched, tagged or posted by default', () => {
     expect(SETTINGS['hackathons.watchChannelIds'].default).toEqual([])
+    expect(SETTINGS['hackathons.privateWatchChannelIds'].default).toEqual([])
     expect(SETTINGS['hackathons.pingRoleAllowlist'].default).toEqual([])
     expect(SETTINGS['discord.hackathonsChannelId'].default).toBe('')
     expect(SETTINGS['hackathons.approverCrewId'].default).toBe('biz_dev')
@@ -62,6 +63,8 @@ describe('hackathon settings', () => {
   it('validates ids, channel names, feeds and the crew id', () => {
     expect(parseSetting('hackathons.watchChannelIds', ['123456789012345678']).ok).toBe(true)
     expect(parseSetting('hackathons.watchChannelIds', ['general']).ok).toBe(false)
+    expect(parseSetting('hackathons.privateWatchChannelIds', ['123456789012345678']).ok).toBe(true)
+    expect(parseSetting('hackathons.privateWatchChannelIds', ['general']).ok).toBe(false)
     expect(parseSetting('hackathons.pingRoleAllowlist', ['@everyone']).ok).toBe(false)
     expect(parseSetting('hackathons.telegramChannels', ['cryptograntwire']).ok).toBe(true)
     expect(parseSetting('hackathons.telegramChannels', ['no spaces']).ok).toBe(false)

@@ -428,6 +428,7 @@ describe('settings registry', () => {
       ['hackathons.source.ethglobalEnabled', false],
       ['hackathons.source.devfolioEnabled', false],
       ['hackathons.watchChannelIds', []],
+      ['hackathons.privateWatchChannelIds', []],
       ['hackathons.telegramChannels', ['cryptograntwire']],
       ['hackathons.rssFeeds', ['https://sovereignsignal.substack.com/feed']],
       ['hackathons.pingRoleAllowlist', []],

@@ -127,10 +127,65 @@ describe('runDiscordSource', () => {
     expect(p.hackathonSourceState.upsert).not.toHaveBeenCalled()
   })
 
+  describe('private channels', () => {
+    const PRIVATE = { id: CH, guild_id: GUILD, type: 0, permission_overwrites: [{ id: GUILD, type: 0, deny: '1024', allow: '0' }] }
+    const secret = 'SECRET-CHATTER about https://sample-chain-hack.devpost.com'
+    const msgs = [{ id: '1580000000000000003', content: `${secret} hackathon`, author: { id: '42' } }]
+    const apiP = () => vi.fn(async (url: string) => (url.includes('/messages') ? jsonRes(msgs) : url.includes('/roles') ? jsonRes([{ id: GUILD, permissions: '1024' }]) : jsonRes(PRIVATE))) as unknown as typeof fetch
+    const rich = { title: 'Sample Chain Hack', url: 'https://sample-chain-hack.devpost.com', kind: 'HACKATHON' as const, summary: secret, prizeText: secret, organizer: secret, location: secret, online: true, tags: ['x'], confidence: 'high' as const, startsAt: new Date('2026-12-20T00:00:00Z') }
+
+    it('still refuses a private channel that is not in the private list (even if another id is)', async () => {
+      const fetchImpl = apiP()
+      const r = await runDiscordSource(ctx({ fetchImpl }), [CH], 'token', ['222222222222222222'])
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/private channel/)
+      expect((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.some((c) => String(c[0]).includes(`/channels/${CH}/messages`))).toBe(false)
+    })
+
+    it('reads a private channel in the list, and keeps no message text anywhere it persists', async () => {
+      const extract = vi.fn(async () => rich)
+      const r = await runDiscordSource(ctx({ fetchImpl: apiP(), extract: extract as never }), [], 'token', [CH])
+      expect(r).toMatchObject({ ok: true, queued: 1 })
+      expect(extract).toHaveBeenCalledTimes(1)
+      expect((extract.mock.calls[0] as unknown as [{ private: boolean }])[0].private).toBe(true)
+      const data = p.hackathon.create.mock.calls[0][0].data
+      const sighting = data.sightings.create[0]
+      expect(sighting.excerpt).toBeNull()
+      expect(sighting).toMatchObject({ source: 'DISCORD', byDiscordId: null })
+      expect(data).toMatchObject({ title: 'Sample Chain Hack', kind: 'HACKATHON', summary: null, prizeText: null, organizer: null, location: null, online: null, tags: [] })
+      expect(data.startsAt).toEqual(new Date('2026-12-20T00:00:00Z'))
+      const persisted = JSON.stringify([...p.hackathon.create.mock.calls, ...p.hackathonSighting.upsert.mock.calls, ...p.hackathonSighting.create.mock.calls, ...p.hackathonEvent.create.mock.calls, ...p.hackathonSourceState.upsert.mock.calls])
+      expect(persisted).not.toContain('SECRET')
+    })
+
+    it('stores no text for a private post that is not a hackathon', async () => {
+      await runDiscordSource(ctx({ fetchImpl: apiP(), extract: vi.fn(async () => null) as never }), [], 'token', [CH])
+      const up = p.hackathonSighting.upsert.mock.calls[0][0]
+      expect(up.create.excerpt).toBeNull()
+      expect(JSON.stringify(p.hackathonSighting.upsert.mock.calls)).not.toContain('SECRET')
+    })
+
+    it('public channels behave as before (excerpt and summary kept) when a private list exists', async () => {
+      const extract = vi.fn(async () => rich)
+      await runDiscordSource(ctx({ fetchImpl: api(), extract: extract as never }), [CH], 'token', ['222222222222222222'])
+      const data = p.hackathon.create.mock.calls[0][0].data
+      expect(data.summary).toBe(rich.summary)
+      expect(data.sightings.create[0].excerpt).toContain('Anyone joining')
+    })
+  })
+
   it('fails soft when Discord errors', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch
     const r = await runDiscordSource(ctx({ fetchImpl }), [CH], 'token')
     expect(r.ok).toBe(false)
     expect(p.hackathonSourceState.upsert.mock.calls.at(-1)![0].update.lastError).toMatch(/channel unreadable/)
+  })
+})
+
+describe('discordJumpLink', () => {
+  it('links public sightings and hides where a private one was posted', async () => {
+    const { discordJumpLink } = await import('../admin-view')
+    expect(discordJumpLink('discord:111111:222222', '999999')).toBe('https://discord.com/channels/999999/111111/222222')
+    expect(discordJumpLink('discord:111111:222222', '999999', ['111111'])).toBeNull()
   })
 })

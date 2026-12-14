@@ -89,7 +89,7 @@ Only use facts that are in the post. If a field is not stated, leave it null. Ne
 Set isHackathon to true only for a specific named event. Chatter that merely uses the word, past events and generic advice are not hackathons.`
 
 export async function extractHackathon(
-  input: { text: string; links: readonly string[]; model: string; now?: Date; budgetMs?: number },
+  input: { text: string; links: readonly string[]; model: string; now?: Date; budgetMs?: number; private?: boolean },
   generate: typeof generateStructured = generateStructured,
 ): Promise<CandidateFields | null | 'error'> {
   const now = input.now ?? new Date()
@@ -104,7 +104,8 @@ export async function extractHackathon(
     })
     return sanitizeExtraction(out, input.links, now)
   } catch (err) {
-    console.warn('[hackathons] extraction failed:', err instanceof Error ? err.message.slice(0, 200) : 'unknown')
+    // A private post's text must not reach the logs, so its failures log only the error's name.
+    console.warn('[hackathons] extraction failed:', err instanceof Error ? (input.private ? err.name : err.message.slice(0, 200)) : 'unknown')
     // Not "no hackathon": the caller must not remember this post as read.
     return 'error'
   }
