@@ -32,7 +32,8 @@ describe('parseDevpostPeriod', () => {
     expect(parseDevpostPeriod('Jan 08 - 10, 2027')).toEqual({ start: new Date('2027-01-08T00:00:00Z'), end: new Date('2027-01-10T23:59:59Z') })
     expect(parseDevpostPeriod('Oct 27 - Dec 22, 2026')).toEqual({ start: new Date('2026-10-27T00:00:00Z'), end: new Date('2026-12-22T23:59:59Z') })
     expect(parseDevpostPeriod('Nov 11, 2026 - Jan 11, 2027')).toEqual({ start: new Date('2026-11-11T00:00:00Z'), end: new Date('2027-01-11T23:59:59Z') })
-    expect(parseDevpostPeriod('Dec 5, 2026').end).toEqual(new Date('2026-12-05T23:59:59Z'))
+    expect(parseDevpostPeriod('Dec 5, 2026')).toEqual({ start: new Date('2026-12-05T00:00:00Z'), end: new Date('2026-12-05T23:59:59Z') })
+    expect(parseDevpostPeriod('Dec 28 - Jan 03, 2027')).toEqual({ start: new Date('2026-12-28T00:00:00Z'), end: new Date('2027-01-03T23:59:59Z') })
     expect(parseDevpostPeriod('soon')).toEqual({ start: null, end: null })
     expect(parseDevpostPeriod(undefined)).toEqual({ start: null, end: null })
   })
@@ -53,6 +54,9 @@ describe('mapDevpostHit', () => {
     expect(mapDevpostHit(hits[3], now)).toBeNull() // open_state ended
     expect(mapDevpostHit(hits[4], now)).toBeNull() // period over, still listed open
     expect(mapDevpostHit({ title: 'Crypto Hack', url: 'https://evil.example.com/', open_state: 'open', themes: [{ name: 'Blockchain' }] } as never, now)).toBeNull()
+    for (const u of ['https://devpost.com/', 'https://www.devpost.com/', 'https://api.devpost.com/x']) {
+      expect(mapDevpostHit({ title: 'Crypto Hack', url: u, open_state: 'open', themes: [{ name: 'Blockchain' }] } as never, now)).toBeNull()
+    }
   })
 })
 
@@ -68,6 +72,17 @@ describe('runDevpostSource', () => {
     expect(calls).toHaveLength(2)
     expect(String(calls[0][0])).toContain('themes[]=Blockchain')
     expect(calls[0][1].headers['User-Agent']).toMatch(/PizzaDAOHackathonBot/)
+    expect(p.hackathon.create).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps what it already fetched when a later query fails', async () => {
+    const fetchImpl = vi.fn(async (url: string) =>
+      url.endsWith('robots.txt') ? new Response('User-agent: *\nDisallow:', { status: 200 })
+      : url.includes('themes[]=Blockchain') ? new Response(JSON.stringify({ ...fixture, meta: { per_page: 99 } }), { status: 200 })
+      : new Response('down', { status: 503 })) as unknown as typeof fetch
+    const r = await runDevpostSource(ctx({ fetchImpl }))
+    expect(r).toMatchObject({ ok: false, queued: 2 })
+    expect(r.error).toMatch(/503/)
     expect(p.hackathon.create).toHaveBeenCalledTimes(2)
   })
 

@@ -58,7 +58,10 @@ export function parseDevpostPeriod(text: string | undefined): { start: Date | nu
     if (st) end = parse(tail, st.m)
   }
   if (!end) return none
-  const start = parts.length === 2 ? parse(parts[0], end.m) : null
+  // A single date ("Nov 28, 2026") is a one-day event.
+  const start = parts.length === 2 ? parse(parts[0], end.m) : end
+  // "Dec 28 - Jan 03, 2027": the start without a year is in the year before.
+  if (start && (start.m > end.m || (start.m === end.m && start.d > end.d)) && !/\d{4}/.test(parts[0] ?? '')) start.y--
   const day = (p: Ymd, last: boolean) => new Date(last ? Date.UTC(p.y, p.m, p.d, 23, 59, 59) : Date.UTC(p.y, p.m, p.d))
   return { start: start ? day(start, false) : null, end: day(end, true) }
 }
@@ -74,7 +77,7 @@ export function mapDevpostHit(hit: DevpostHit, now: Date): CandidateFields | nul
   } catch {
     return null
   }
-  if (url.protocol !== 'https:' || !/(^|\.)devpost\.com$/i.test(url.hostname)) return null
+  if (url.protocol !== 'https:' || !/^(?!(www|api|info|help|secure)\.)[a-z0-9-]+\.devpost\.com$/i.test(url.hostname)) return null
   // Only open and upcoming; an ended (or unknown) state is not worth a reviewer's time.
   if (hit.open_state !== 'open' && hit.open_state !== 'upcoming') return null
   const themes = (hit.themes ?? []).map((t) => t.name ?? '').filter(Boolean)
@@ -105,15 +108,15 @@ export function mapDevpostHit(hit: DevpostHit, now: Date): CandidateFields | nul
 export async function runDevpostSource(ctx: SourceCtx): Promise<SourceResult> {
   const result = emptyResult('devpost')
   const hits = new Map<string, DevpostHit>()
-  for (const query of DEVPOST_QUERIES) {
+  // A failed page stops paging, but what was already fetched is still ingested.
+  fetching: for (const query of DEVPOST_QUERIES) {
     for (let page = 1; page <= MAX_PAGES; page++) {
       const r = await politeFetch(ctx.fetchImpl, `${query}&page=${page}`, { accept: 'application/json', maxBytes: 2 * 1024 * 1024, deadline: ctx.deadline })
       if (!r.ok) {
         result.ok = false
         result.error = `${r.error}${r.detail ? `:${r.detail}` : ''}`
-        if (r.error === 'bot_check' || r.error === 'robots') result.notes = ['Devpost did not allow an automated read; nothing was fetched']
-        await saveState(ctx, 'devpost', { error: result.error })
-        return result
+        if (r.error === 'bot_check' || r.error === 'robots') result.notes = ['Devpost did not allow an automated read']
+        break fetching
       }
       let list: DevpostHit[]
       let perPage = 9
@@ -125,8 +128,7 @@ export async function runDevpostSource(ctx: SourceCtx): Promise<SourceResult> {
       } catch {
         result.ok = false
         result.error = 'unexpected_response'
-        await saveState(ctx, 'devpost', { error: result.error })
-        return result
+        break fetching
       }
       for (const h of list) hits.set(String(h.id ?? h.url), h)
       if (list.length < perPage) break
@@ -140,6 +142,6 @@ export async function runDevpostSource(ctx: SourceCtx): Promise<SourceResult> {
     if (result.queued >= ctx.maxNew) break
     await ingestOne(ctx, result, fields, { source: 'DEVPOST', sourceRef: `devpost:${id}`, sourceUrl: fields.url, excerpt: [fields.title, fields.organizer].filter(Boolean).join(' - ') })
   }
-  await saveState(ctx, 'devpost', { error: null, stats: { seen: result.seen, matched: result.matched, queued: result.queued } })
+  await saveState(ctx, 'devpost', { error: result.error ?? null, stats: { seen: result.seen, matched: result.matched, queued: result.queued } })
   return result
 }
