@@ -9,13 +9,14 @@ import { resolveToggle } from '@/app/lib/settings/toggles'
 import { summaryModel } from '@/app/lib/calls/summarize'
 import { runCallsSource } from './calls'
 import { runDevfolioSource } from './devfolio'
+import { runDevpostSource } from './devpost'
 import { runDiscordSource } from './discord'
 import { runEthglobalSource } from './ethglobal'
 import { runTelegramChannel } from './telegram-preview'
 import type { SourceCtx } from './shared'
 import type { SourceResult } from '../types'
 
-export const SOURCE_NAMES = ['discord', 'calls', 'telegram', 'ethglobal', 'devfolio'] as const
+export const SOURCE_NAMES = ['discord', 'calls', 'telegram', 'ethglobal', 'devfolio', 'devpost'] as const
 export type SourceName = (typeof SOURCE_NAMES)[number]
 
 const SWITCH = {
@@ -24,6 +25,7 @@ const SWITCH = {
   telegram: 'hackathons.source.telegramEnabled',
   ethglobal: 'hackathons.source.ethglobalEnabled',
   devfolio: 'hackathons.source.devfolioEnabled',
+  devpost: 'hackathons.source.devpostEnabled',
 } as const
 
 /** The cron route allows 120 s; this leaves 20 s for startup, the last write and the response. */
@@ -58,7 +60,7 @@ export async function runHackathonSources(opts: RunOptions = {}): Promise<Source
   const budget = opts.budgetMs ?? DEFAULT_BUDGET_MS
   const results: SourceResult[] = []
   // The structured sources (no model call) go first: they are quick and hand their unused time to the rest.
-  const ORDER: SourceName[] = ['devfolio', 'ethglobal', 'discord', 'calls', 'telegram']
+  const ORDER: SourceName[] = ['devfolio', 'devpost', 'ethglobal', 'discord', 'calls', 'telegram']
   const list = [...names].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).filter((n) => opts.force || (!settings.readFailed && resolveToggle(SWITCH[n], settings, env)))
   for (const [i, name] of list.entries()) {
     const remaining = budget - (Date.now() - started)
@@ -85,6 +87,7 @@ export async function runHackathonSources(opts: RunOptions = {}): Promise<Source
       else if (name === 'calls') results.push(await runCallsSource(ctx))
       else if (name === 'ethglobal') results.push(await runEthglobalSource(ctx))
       else if (name === 'devfolio') results.push(await runDevfolioSource(ctx))
+      else if (name === 'devpost') results.push(await runDevpostSource(ctx))
       else {
         const feeds = settings.get('hackathons.rssFeeds')
         const channels = settings.get('hackathons.telegramChannels')

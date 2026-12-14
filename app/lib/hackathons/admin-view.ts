@@ -44,6 +44,7 @@ export async function getAdminOverview(env: Record<string, string | undefined> =
         telegram: on('hackathons.source.telegramEnabled'),
         ethglobal: on('hackathons.source.ethglobalEnabled'),
         devfolio: on('hackathons.source.devfolioEnabled'),
+        devpost: on('hackathons.source.devpostEnabled'),
       },
       approverCrew: settings.get('hackathons.approverCrewId'),
       pingRoleAllowlist: settings.get('hackathons.pingRoleAllowlist'),

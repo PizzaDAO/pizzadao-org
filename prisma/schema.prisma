@@ -3794,6 +3794,7 @@ enum HackathonSource {
   RSS
   ETHGLOBAL
   DEVFOLIO
+  DEVPOST
   MANUAL
   MEMBER
 }
@@ -3862,7 +3863,7 @@ model HackathonSighting {
   id          String          @id @default(cuid())
   hackathonId String?
   source      HackathonSource
-  /// discord:<channel>:<message> | call:<recordingId> | tg:<channel>/<n> | rss:<guid> | ethglobal:<slug> | devfolio:<uuid> | manual:<cuid>
+  /// discord:<channel>:<message> | call:<recordingId> | tg:<channel>/<n> | rss:<guid> | ethglobal:<slug> | devfolio:<uuid> | devpost:<id> | manual:<cuid>
   sourceRef   String          @db.VarChar(200)
   sourceUrl   String?         @db.VarChar(500)
   /// Trimmed; never whole messages.

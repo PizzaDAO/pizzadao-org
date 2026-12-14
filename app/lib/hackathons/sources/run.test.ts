@@ -12,11 +12,12 @@ vi.mock('@/app/lib/settings', () => ({
   })),
 }))
 vi.mock('@/app/lib/calls/summarize', () => ({ summaryModel: () => 'default/model' }))
-const src = vi.hoisted(() => ({ discord: vi.fn(), calls: vi.fn(), ethglobal: vi.fn(), devfolio: vi.fn(), tg: vi.fn() }))
+const src = vi.hoisted(() => ({ discord: vi.fn(), calls: vi.fn(), ethglobal: vi.fn(), devfolio: vi.fn(), devpost: vi.fn(), tg: vi.fn() }))
 vi.mock('./discord', () => ({ runDiscordSource: src.discord }))
 vi.mock('./calls', () => ({ runCallsSource: src.calls }))
 vi.mock('./ethglobal', () => ({ runEthglobalSource: src.ethglobal }))
 vi.mock('./devfolio', () => ({ runDevfolioSource: src.devfolio }))
+vi.mock('./devpost', () => ({ runDevpostSource: src.devpost }))
 vi.mock('./telegram-preview', () => ({ runTelegramChannel: src.tg }))
 
 import { runHackathonSources } from './run'
@@ -31,6 +32,7 @@ beforeEach(() => {
   settingsState.values = {
     'hackathons.source.discordEnabled': false, 'hackathons.source.callsEnabled': false, 'hackathons.source.telegramEnabled': false,
     'hackathons.source.ethglobalEnabled': false, 'hackathons.source.devfolioEnabled': false,
+    'hackathons.source.devpostEnabled': false,
     'hackathons.model': '', 'hackathons.maxNewCandidatesPerRun': 15, 'hackathons.watchChannelIds': ['123456789012345678'],
     'hackathons.telegramChannels': ['cryptograntwire', 'otherchannel'], 'hackathons.rssFeeds': ['https://f.example/feed'],
   }
@@ -69,6 +71,13 @@ describe('runHackathonSources', () => {
     expect(await runHackathonSources({ env: { VERCEL_ENV: 'preview' } })).toEqual([])
     await runHackathonSources({ env: { VERCEL_ENV: 'preview', HACKATHON_SOURCE_DEVFOLIO_ENABLED: '1' } })
     expect(src.devfolio.mock.calls[0][0].dryRun).toBe(true)
+  })
+
+  it('runs the Devpost source when its switch is on', async () => {
+    turnOn('devpost')
+    const r = await runHackathonSources({ env: prod })
+    expect(r.map((x) => x.key).sort()).toEqual(['devpost'])
+    expect(src.devpost).toHaveBeenCalledTimes(1)
   })
 
   it('force (admin run now) runs a switched-off source, but only as a dry run in every environment', async () => {

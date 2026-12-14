@@ -195,6 +195,12 @@ export const HACKATHON_SETTINGS = {
     'Reads the open hackathons Devfolio lists publicly, honouring its robots.txt. Queues for review only.',
     'The site will start reading Devfolio\'s public hackathon list.',
   ),
+  'hackathons.source.devpostEnabled': toggle(
+    'hackathons.source.devpostEnabled',
+    'Source: Devpost listings',
+    'Reads the open and upcoming blockchain / web3 hackathons Devpost lists publicly, honouring its robots.txt. Queues for review only.',
+    'The site will start reading Devpost\'s public hackathon list.',
+  ),
   'hackathons.watchChannelIds': watchChannels,
   'hackathons.privateWatchChannelIds': privateWatchChannels,
   'hackathons.telegramChannels': telegramChannels,

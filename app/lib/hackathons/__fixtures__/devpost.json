@@ -1,0 +1,125 @@
+{
+ "hackathons": [
+  {
+   "id": 32346,
+   "title": "DeFy'27",
+   "displayed_location": {
+    "icon": "map-marker-alt",
+    "location": "VIT Chennai"
+   },
+   "open_state": "upcoming",
+   "url": "https://defy-27.devpost.com/",
+   "submission_period_dates": "Jan 08 - 10, 2027",
+   "themes": [
+    {
+     "id": 23,
+     "name": "Beginner Friendly"
+    },
+    {
+     "id": 1,
+     "name": "Blockchain"
+    },
+    {
+     "id": 22,
+     "name": "Open Ended"
+    }
+   ],
+   "prize_amount": "\u20b9 <span data-currency-value>100,000</span>",
+   "organization_name": "VIT Chennai",
+   "invite_only": false
+  },
+  {
+   "id": 32304,
+   "title": "ATM: Agents, Trust & Money | Agentic Payments Hackathon Toronto 2.0",
+   "displayed_location": {
+    "icon": "map-marker-alt",
+    "location": "Highline Beta Hub"
+   },
+   "open_state": "upcoming",
+   "url": "https://atmhackathon.devpost.com/",
+   "submission_period_dates": "Feb 21 - 28, 2027",
+   "themes": [
+    {
+     "id": 1,
+     "name": "Blockchain"
+    },
+    {
+     "id": 3,
+     "name": "Fintech"
+    },
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    }
+   ],
+   "prize_amount": "$CAD <span data-currency-value>2,223</span>",
+   "organization_name": "Example Org",
+   "invite_only": false
+  },
+  {
+   "id": 900001,
+   "title": "Example Open Ended Hack",
+   "displayed_location": {
+    "icon": "globe",
+    "location": "Online"
+   },
+   "open_state": "open",
+   "url": "https://example-open.devpost.com/",
+   "submission_period_dates": "Oct 27 - Dec 22, 2026",
+   "themes": [
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    }
+   ],
+   "prize_amount": "$<span data-currency-value>5,000</span>",
+   "organization_name": "Example Corp",
+   "invite_only": false
+  },
+  {
+   "id": 900002,
+   "title": "Example Past Web3 Hack",
+   "displayed_location": {
+    "icon": "globe",
+    "location": "Online"
+   },
+   "open_state": "ended",
+   "url": "https://example-past.devpost.com/",
+   "submission_period_dates": "Jan 05 - Feb 10, 2026",
+   "themes": [
+    {
+     "id": 1,
+     "name": "Blockchain"
+    }
+   ],
+   "prize_amount": null,
+   "organization_name": "Example Corp",
+   "invite_only": false
+  },
+  {
+   "id": 900003,
+   "title": "Example Stale Crypto Hack",
+   "displayed_location": {
+    "icon": "globe",
+    "location": "Online"
+   },
+   "open_state": "open",
+   "url": "https://example-stale.devpost.com/",
+   "submission_period_dates": "Sep 01, 2026 - Nov 30, 2026",
+   "themes": [
+    {
+     "id": 1,
+     "name": "Blockchain"
+    }
+   ],
+   "prize_amount": null,
+   "organization_name": "Example Corp",
+   "invite_only": false
+  }
+ ],
+ "meta": {
+  "total_count": 5,
+  "per_page": 9,
+  "fuzzy": false
+ }
+}

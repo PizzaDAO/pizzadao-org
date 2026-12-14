@@ -427,6 +427,7 @@ describe('settings registry', () => {
       ['hackathons.source.telegramEnabled', false],
       ['hackathons.source.ethglobalEnabled', false],
       ['hackathons.source.devfolioEnabled', false],
+      ['hackathons.source.devpostEnabled', false],
       ['hackathons.watchChannelIds', []],
       ['hackathons.privateWatchChannelIds', []],
       ['hackathons.telegramChannels', ['cryptograntwire']],

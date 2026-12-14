@@ -30,6 +30,7 @@ const prod = { VERCEL_ENV: 'production', DISCORD_BOT_TOKEN: 'tok' }
 const route = (url: string): Response => {
   if (url.endsWith('/robots.txt')) return new Response('', { status: 404 })
   if (url.includes('api.devfolio.co')) return new Response(fixture('devfolio.json'))
+  if (url.includes('devpost.com/api/hackathons')) return new Response(fixture('devpost.json'))
   if (url.includes('ethglobal.com/events')) return new Response(fixture('ethglobal.html'))
   if (url.includes('t.me/s/')) return new Response(fixture('telegram-preview.html'))
   if (url.includes('discord.com/api/v10/guilds/')) return new Response(JSON.stringify([{ id: GUILD, permissions: '1024' }]))
@@ -66,7 +67,7 @@ beforeEach(() => {
 
 describe('the time budget of a real run', () => {
   for (const budgetMs of [50_000, 100_000]) {
-    it(`all five sources get to ingest within a ${budgetMs / 1000} s budget`, async () => {
+    it(`all the sources get to ingest within a ${budgetMs / 1000} s budget`, async () => {
       const extract = extractor()
       const results = await runHackathonSources({ env: prod, fetchImpl: (async (u: string) => route(String(u))) as unknown as typeof fetch, extract: extract as never, budgetMs })
       expect(results.map((r) => r.key).sort()).toEqual([...SOURCE_NAMES].sort())

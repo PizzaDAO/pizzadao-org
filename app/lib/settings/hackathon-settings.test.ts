@@ -15,6 +15,7 @@ describe('hackathon settings', () => {
       'hackathons.postEnabled',
       'hackathons.source.callsEnabled',
       'hackathons.source.devfolioEnabled',
+      'hackathons.source.devpostEnabled',
       'hackathons.source.discordEnabled',
       'hackathons.source.ethglobalEnabled',
       'hackathons.source.telegramEnabled',
