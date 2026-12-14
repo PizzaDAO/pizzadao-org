@@ -5,11 +5,12 @@
  */
 import { politeFetch } from '../http'
 import { emptyResult, type CandidateFields, type SourceResult } from '../types'
+import { WEB3_RELEVANT } from '../web3'
 import { ingestOne, saveState, type SourceCtx } from './shared'
 
 export const DEVFOLIO_SEARCH = 'https://api.devfolio.co/api/search/hackathons'
 
-export const WEB3_RELEVANT = /\b(web3|blockchain|crypto|ethereum|eth|solana|onchain|on-chain|defi|dao|nft|zk|zero[- ]knowledge|base|polygon|bitcoin|stablecoin|ai agents?|agentic|decentrali[sz]ed)\b/i
+export { WEB3_RELEVANT }
 
 interface DevfolioHit {
   uuid?: string

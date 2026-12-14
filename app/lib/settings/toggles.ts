@@ -248,6 +248,7 @@ export const TOGGLES = {
   'hackathons.source.telegramEnabled': { env: 'HACKATHON_SOURCE_TELEGRAM_ENABLED', legacy: ON_WORDS },
   'hackathons.source.ethglobalEnabled': { env: 'HACKATHON_SOURCE_ETHGLOBAL_ENABLED', legacy: ON_WORDS },
   'hackathons.source.devfolioEnabled': { env: 'HACKATHON_SOURCE_DEVFOLIO_ENABLED', legacy: ON_WORDS },
+  'hackathons.source.devpostEnabled': { env: 'HACKATHON_SOURCE_DEVPOST_ENABLED', legacy: ON_WORDS },
 } as const satisfies Partial<Record<SettingKey, ToggleDef>>
 
 export type ToggleKey = keyof typeof TOGGLES
