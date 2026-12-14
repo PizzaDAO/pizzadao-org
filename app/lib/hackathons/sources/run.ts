@@ -81,7 +81,7 @@ export async function runHackathonSources(opts: RunOptions = {}): Promise<Source
       ...(opts.extract ? { extract: opts.extract } : {}),
     }
     try {
-      if (name === 'discord') results.push(await runDiscordSource(ctx, settings.get('hackathons.watchChannelIds'), env.DISCORD_BOT_TOKEN))
+      if (name === 'discord') results.push(await runDiscordSource(ctx, settings.get('hackathons.watchChannelIds'), env.DISCORD_BOT_TOKEN, settings.get('hackathons.privateWatchChannelIds')))
       else if (name === 'calls') results.push(await runCallsSource(ctx))
       else if (name === 'ethglobal') results.push(await runEthglobalSource(ctx))
       else if (name === 'devfolio') results.push(await runDevfolioSource(ctx))
