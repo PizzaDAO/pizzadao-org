@@ -34,11 +34,10 @@ const THESIS_PHOTO = findPhoto("Rio de Janeiro")?.src ?? findPhoto("Medellín")?
 
 
 // ── Press archive ─────────────────────────────────────────────
-// Featured: the VICE documentary. Below: the publications that
+// Featured: VICE Motherboard's CRYPTOLAND, which PizzaDAO appears in. Below: the publications that
 // went on the record. Treated as evidence, not marketing.
 const VICE_VIDEO_HREF = "https://www.youtube.com/watch?v=t_Vaxas1u88";
-// Documentary still - not the YouTube poster. A real crowd frame from the
-// archive carries the editorial atmosphere the embed couldn't.
+// A PizzaDAO party photo from our own archive, not a frame from the episode.
 const VICE_STILL =
   findPhoto("New York")?.src ??
   findPhoto("Lagos")?.src ??
@@ -659,21 +658,21 @@ const About = () => {
             </p>
           </div>
 
-          {/* ── FEATURED: VICE documentary (archival editorial card) ──── */}
+          {/* ── FEATURED: VICE Motherboard, CRYPTOLAND ep. 1 ──── */}
           <figure className="mt-14 grid grid-cols-12 items-center gap-x-8 gap-y-8 md:mt-18 md:gap-y-10">
-            {/* LEFT - cinematic documentary still */}
+            {/* LEFT - PizzaDAO archive photo */}
             <div className="col-span-12 md:col-span-7">
               <a
                 href={VICE_VIDEO_HREF}
                 target="_blank"
                 rel="noreferrer"
                 className="group block"
-                aria-label="Watch the VICE Motherboard segment on PizzaDAO"
+                aria-label="Watch CRYPTOLAND episode 1 on YouTube"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-ink ring-1 ring-cream/10 md:aspect-[5/4]">
                   <Image sizes="(min-width: 768px) 72vw, 113vw" width={1600} height={900}
                     src={VICE_STILL}
-                    alt="Documentary still - a PizzaDAO gathering captured for VICE Motherboard"
+                    alt="A PizzaDAO gathering"
                     loading="lazy"
                     decoding="async"
                     className="absolute inset-0 h-full w-full object-cover [filter:saturate(0.78)_contrast(1.12)_sepia(0.08)] transition-transform duration-[1400ms] ease-out group-hover:scale-[1.02]"
@@ -709,13 +708,13 @@ const About = () => {
                       </svg>
                     </span>
                     <span className="ui text-[10px] font-semibold tracking-[0.28em] text-cream/75">
-                      16:24 · Documentary
+                      32:30 · CRYPTOLAND Ep. 1
                     </span>
                   </div>
                 </div>
                 <figcaption className="ui mt-3 flex items-center gap-2 text-[10px] font-semibold tracking-[0.28em] text-cream/40">
                   <span aria-hidden className="h-px w-5 bg-cream/25" />
-                  Frame 014 · Archival still
+                  PizzaDAO archive photo
                 </figcaption>
               </a>
             </div>
@@ -737,13 +736,13 @@ const About = () => {
                   </span>
                 </div>
 
-                <blockquote className="font-display mt-5 text-[clamp(1.5rem,2.8vw,2.15rem)] font-extrabold leading-[1.08] tracking-[-0.015em] text-cream">
-                  <span className="text-tomato">"</span>An international celebration of community.<span className="text-tomato">"</span>
-                </blockquote>
+                <p className="font-display mt-5 text-[clamp(1.5rem,2.8vw,2.15rem)] font-extrabold leading-[1.08] tracking-[-0.015em] text-cream">
+                  Where are the earliest Bitcoin investors now?
+                </p>
                 <p className="font-serif mt-5 max-w-[42ch] text-[15px] leading-[1.65] text-cream/65 md:text-base md:leading-[1.6]">
-                  VICE documented PizzaDAO as part of a broader story
-                  exploring internet-native coordination, culture, and
-                  real-world gatherings.
+                  PizzaDAO appears in the first episode of CRYPTOLAND, VICE
+                  Motherboard&apos;s eight-part series on crypto, which catches
+                  up with early investors from the 2013 Bitcoin conference.
                 </p>
                 <a
                   href={VICE_VIDEO_HREF}
@@ -751,7 +750,7 @@ const About = () => {
                   rel="noreferrer"
                   className="ui mt-7 inline-flex items-center gap-2 border-b border-cream/30 pb-1 text-[11px] font-semibold tracking-[0.24em] text-cream/85 transition-colors duration-300 hover:border-tomato hover:text-tomato"
                 >
-                  Watch the segment
+                  Watch the episode
                   <span aria-hidden className="transition-transform duration-300 group-hover:translate-x-0.5">→</span>
                 </a>
               </div>
