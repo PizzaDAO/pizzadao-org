@@ -65,19 +65,22 @@ const PRESS_ARCHIVE: PressEntry[] = [
     href: "https://forbesjapan.com/articles/detail/65832",
   },
   {
-    outlet: "Wired",
-    headline: "On the strange, sincere ritual of celebrating crypto's first transaction with free pizza.",
-    date: "2023",
+    outlet: "Pizza Today",
+    headline: "Global Pizza Party to feed 20,000 on May 22 for Bitcoin Pizza Day.",
+    date: "2025",
+    href: "https://pizzatoday.com/news/20000-to-eat-free-pizza-on-may-22-for-bitcoin-pizza-day/149236/",
   },
   {
-    outlet: "Bloomberg",
-    headline: "How a decentralised collective turned Bitcoin Pizza Day into a global gathering.",
-    date: "2023",
-  },
-  {
-    outlet: "The New York Times",
-    headline: "A pizza, a transaction, and an internet community that refuses to let the moment go.",
+    outlet: "Cointelegraph",
+    headline: "Try topping this: PizzaDAO celebrating Bitcoin Pizza Day with 100 parties worldwide.",
     date: "2022",
+    href: "https://cointelegraph.com/news/try-topping-this-pizzadao-celebrating-bitcoin-pizza-day-with-100-parties-worldwide",
+  },
+  {
+    outlet: "CoinDesk",
+    headline: "PizzaDAO celebrates Bitcoin Pizza Day with 1M slice giveaway.",
+    date: "2021",
+    href: "https://www.coindesk.com/business/2021/05/21/pizzadao-celebrates-bitcoin-pizza-day-with-1m-slice-giveaway",
   },
 ];
 

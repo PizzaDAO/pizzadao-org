@@ -45,11 +45,6 @@ const SECONDARY = [
   },
 ];
 
-const PRESS = [
-  "The New York Times", "Wired", "Bloomberg", "Vice", "The Verge",
-  "Eater", "Bon Appétit", "TechCrunch", "Forbes",
-];
-
 const Journal = () => {
   const { toast } = useToast();
   const [email, setEmail] = useState("");
