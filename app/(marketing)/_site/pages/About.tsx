@@ -74,7 +74,7 @@ const PRESS_ARCHIVE: PressEntry[] = [
     outlet: "Cointelegraph",
     headline: "Try topping this: PizzaDAO celebrating Bitcoin Pizza Day with 100 parties worldwide.",
     date: "2022",
-    href: "https://cointelegraph.com/news/try-topping-this-pizzadao-celebrating-bitcoin-pizza-day-with-100-parties-worldwide",
+    href: "https://web.archive.org/web/20250419083253/https://cointelegraph.com/news/try-topping-this-pizzadao-celebrating-bitcoin-pizza-day-with-100-parties-worldwide",
   },
   {
     outlet: "CoinDesk",
