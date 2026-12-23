@@ -24,7 +24,8 @@ const MAX_TEXT = 260
 export function xIntentLinks(streamLink: string | null | undefined, text: string): XIntentLinks | null {
   const stream = normalizeStreamLink(streamLink)
   if (!stream) return null
-  const clean = text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT)
+  // Line breaks stay (a template can put the emoji on its own line); other whitespace runs collapse.
+  const clean = text.replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_TEXT)
   const params = new URLSearchParams()
   if (clean) params.set('text', clean)
   params.set('url', stream)

@@ -27,9 +27,13 @@ describe('xIntentLinks', () => {
     expect(xIntentLinks(null, 'hi')).toBeNull()
   })
   it('keeps the text within the post limit and collapses whitespace', () => {
-    const u = new URL(xIntentLinks('https://x.com/a/status/1', `a\n\n  b ${'x'.repeat(400)}`)!.post)
+    const u = new URL(xIntentLinks('https://x.com/a/status/1', `a  \t b ${'x'.repeat(400)}`)!.post)
     expect(u.searchParams.get('text')!.length).toBeLessThanOrEqual(260)
     expect(u.searchParams.get('text')!.startsWith('a b ')).toBe(true)
+  })
+  it('keeps line breaks, at most one blank line', () => {
+    const u = new URL(xIntentLinks('https://x.com/a/status/1', '🍕🤙  \n  We are live\n\n\n\nJoin')!.post)
+    expect(u.searchParams.get('text')).toBe('🍕🤙\nWe are live\n\nJoin')
   })
 })
 
