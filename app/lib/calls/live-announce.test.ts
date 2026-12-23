@@ -56,6 +56,7 @@ const settings = (over: Record<string, unknown> = {}): Settings => ({ get: (k: s
 function memStore() {
   const rows = new Map<string, AnnounceRow>()
   const sessionStream: Record<string, string> = {}
+  const sessionStarts: Record<string, Date> = {}
   const store: LiveStore = {
     get: async (k) => rows.get(k) ?? null,
     claim: async (r) => (rows.has(r.occurrenceKey) ? false : (rows.set(r.occurrenceKey, { ...r }), true)),
@@ -76,9 +77,10 @@ function memStore() {
     },
     dueReminders: async (now, only) => [...rows.values()].filter((r) => !r.reminderQueuedAt && r.reminderDueAt <= now && (!only || r.occurrenceKey === only)),
     setSessionStream: async (id, l) => void (sessionStream[id] = l),
+    sessionStartedAt: async (id) => sessionStarts[id] ?? null,
     recentRandomCities: async (n) => [...rows.values()].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime()).slice(0, n).map((r) => r.randomCityKey).filter((k): k is string => !!k),
   }
-  return { store, rows, sessionStream }
+  return { store, rows, sessionStream, sessionStarts }
 }
 
 function harness(over: Record<string, unknown> = {}, env: Record<string, string> = PROD) {
@@ -336,9 +338,63 @@ describe('a corrected host link fixes the automatic announcement', () => {
     await liveAnnounceTick({ ...session, welcomeStreamLink: NEW }, h.deps)
     expect(h.editDiscord).not.toHaveBeenCalled()
     expect(h.rows.get(KEY)?.streamLink).toBe(OLD)
-    // A host changing the override still does.
+    // Nor does a differing session override: only another /live changes a /live link.
     await liveAnnounceTick({ ...session, streamLinkOverride: NEW }, h.deps)
+    expect(h.rows.get(KEY)?.streamLink).toBe(OLD)
+    expect(h.editDiscord).not.toHaveBeenCalled()
+  })
+
+  it('a /live link given after the auto post is never replaced by the automatic path (failed or missing session write)', async () => {
+    const h = harness()
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD }, h.deps) // auto post with the override
+    h.store.setSessionStream = async () => { throw new Error('db down') } // the override write fails: the session keeps OLD
+    expect((await runLiveAnnounce({ mode: 'command', ctx: CTX, streamLink: NEW }, h.deps)).status).toBe('edited')
+    expect(h.rows.get(KEY)?.source).toBe('command')
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD }, h.deps)
+    await liveAnnounceTick({ ...session, welcomeStreamLink: OLD }, h.deps)
+    // /live without a session (a stale one), then the tick with a host chat broadcast
+    await runLiveAnnounce({ mode: 'command', ctx: { ...CTX, sessionId: null }, streamLink: 'https://x.com/i/broadcasts/third' }, h.deps)
+    await liveAnnounceTick({ ...session, welcomeStreamLink: NEW }, h.deps)
+    expect(h.rows.get(KEY)?.streamLink).toBe('https://x.com/i/broadcasts/third')
+    expect(h.editDiscord).toHaveBeenCalledTimes(2) // the two /live edits only
+    expect(h.postDiscord).toHaveBeenCalledTimes(1)
+  })
+
+  it('a recorder restart: the new session chat broadcast never replaces the old session override, so nothing oscillates', async () => {
+    const h = harness()
+    const a = { ...session, sessionId: 'sA', streamLinkOverride: OLD }
+    const b = { ...session, sessionId: 'sB', startedAt: new Date(START.getTime() + 60_000), welcomeStreamLink: NEW }
+    h.sessionStarts.sA = a.startedAt
+    h.sessionStarts.sB = b.startedAt
+    for (let i = 0; i < 3; i++) {
+      await liveAnnounceTick(a, h.deps)
+      await liveAnnounceTick(b, h.deps)
+    }
+    expect(h.rows.get(KEY)?.streamLink).toBe(OLD)
+    expect(h.editDiscord).not.toHaveBeenCalled()
+  })
+
+  it('two overlapping recorders with different overrides: the later session wins once, then no flip-flop', async () => {
+    const h = harness()
+    const a = { ...session, sessionId: 'sA', streamLinkOverride: OLD }
+    const b = { ...session, sessionId: 'sB', startedAt: new Date(START.getTime() + 60_000), streamLinkOverride: NEW }
+    h.sessionStarts.sA = a.startedAt
+    h.sessionStarts.sB = b.startedAt
+    for (let i = 0; i < 3; i++) {
+      await liveAnnounceTick(a, h.deps)
+      await liveAnnounceTick(b, h.deps)
+    }
     expect(h.rows.get(KEY)?.streamLink).toBe(NEW)
+    expect(h.editDiscord).toHaveBeenCalledTimes(1)
+  })
+
+  it('the hosts-chat reminder uses the same link as the announcement (host chat broadcast before the first chat link)', async () => {
+    const h = harness({ 'calls.liveAnnounceAutoEnabled': false, 'calls.liveHostsChatWaitEnabled': true, 'calls.liveHostsChatCity': 'hosts', 'calls.liveHostsChatWaitMinutes': 5, 'calls.liveHostsChatWithoutTweet': false, 'calls.liveHostsChatTemplate': 'Hosts {tweetLink}' })
+    h.rows.set(KEY, { occurrenceKey: KEY, eventId: '777', sessionId: 's1', voiceChannelId: '888', postedChannelId: '999', discordMessageId: '4242', streamLink: null, randomCityKey: null, source: 'auto', startedAt: START, reminderDueAt: new Date(NOW.getTime() + 600_000), reminderQueuedAt: null, hostsChatQueuedAt: null })
+    // The row has no link (the automatic post is off here), so the reminder takes the session's link.
+    await liveAnnounceTick({ ...session, streamLink: OLD, welcomeStreamLink: NEW }, h.deps)
+    const host = (h.enqueue.mock.calls as unknown as Array<[{ kind: string; text: string }]>).find((c) => c[0].kind === 'livehost')
+    expect(host?.[0].text).toBe(`Hosts ${NEW}`)
   })
 
   it('later in the call (past the auto window) only corrects the link: never a first post, never from a plain chat link', async () => {
