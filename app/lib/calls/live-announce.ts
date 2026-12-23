@@ -9,7 +9,9 @@
  *
  * Idempotent per call occurrence: a CallLiveAnnounce row is the claim (primary key = the occurrence
  * key), the Telegram rows are unique per (kind, occurrence, city), and the reminder is claimed with a
- * conditional update. A second /live only adds a stream link (editing the Discord message).
+ * conditional update. A second /live only adds a stream link (editing the Discord message). The automatic
+ * path also edits it when the host's own link (the session override, or a host's chat broadcast) differs
+ * from the one announced, so a wrong link set early is corrected once the host fixes it.
  *
  * Switches (all off by default, each with an env kill switch): calls.liveAnnounceCommandEnabled,
  * calls.liveAnnounceAutoEnabled, calls.liveReminderEnabled. Only a production deploy ever posts.
@@ -162,6 +164,10 @@ export interface AnnounceRow {
   extraCityKeys?: string[]
   /** When the hosts-chat reminder was queued (calls.liveHostsChatWaitEnabled); null = not yet. */
   hostsChatQueuedAt?: Date | null
+  /**
+   * Where the announced link came from (LinkOrigin): 'command' (/live), 'override', 'host-chat', 'chat',
+   * or 'auto' (claimed by the recorder with no link yet, or a row from before origins were kept).
+   */
   source: string
   startedAt: Date
   reminderDueAt: Date
@@ -172,7 +178,7 @@ export interface LiveStore {
   get(key: string): Promise<AnnounceRow | null>
   /** Create the claim row; false when it already exists. */
   claim(row: AnnounceRow): Promise<boolean>
-  update(key: string, data: Partial<Pick<AnnounceRow, 'discordMessageId' | 'postedChannelId' | 'streamLink'>>): Promise<void>
+  update(key: string, data: Partial<Pick<AnnounceRow, 'discordMessageId' | 'postedChannelId' | 'streamLink' | 'source' | 'sessionId'>>): Promise<void>
   release(key: string): Promise<void>
   /** Mark the reminder queued; true only for the one caller that did it. */
   claimReminder(key: string, now: Date): Promise<boolean>
@@ -182,6 +188,8 @@ export interface LiveStore {
   releaseHostsChat(key: string): Promise<void>
   dueReminders(now: Date, onlyKey?: string): Promise<AnnounceRow[]>
   setSessionStream(sessionId: string, link: string): Promise<void>
+  /** When a recorder session started (null when unknown). */
+  sessionStartedAt(sessionId: string): Promise<Date | null>
   /** The random groups picked for the most recent calls, newest first (at most `limit`). */
   recentRandomCities(limit: number): Promise<string[]>
 }
@@ -225,6 +233,10 @@ export const prismaLiveStore: LiveStore = {
     }),
   async setSessionStream(sessionId, link) {
     await prisma.callLiveSession.updateMany({ where: { sessionId, endedAt: null }, data: { streamLinkOverride: link } })
+  },
+  async sessionStartedAt(sessionId) {
+    const s = await prisma.callLiveSession.findUnique({ where: { sessionId }, select: { startedAt: true } })
+    return s?.startedAt ?? null
   },
   async recentRandomCities(limit) {
     if (limit <= 0) return []
@@ -323,11 +335,20 @@ function discordContent(settings: Settings, row: AnnounceRow, env: Env): string 
 }
 
 /**
+ * Where an automatic stream link came from: 'override' = a host set it (the live page or /live),
+ * 'host-chat' = a broadcast link a host posted in the call chat (checked), 'chat' = the first link
+ * anyone posted in the call chat.
+ */
+export type LiveLinkSource = 'override' | 'host-chat' | 'chat'
+
+/**
  * Post the announcement once for this occurrence, or (when it was already posted) add the stream link.
  * `mode` picks the switch: 'command' = /live, 'auto' = the recorder start.
+ * On 'auto', `linkFrom` says whether the link may replace a different one already announced (see
+ * autoMayReplace); `editOnly` never posts, it only corrects the link of an announcement already made.
  */
 export async function runLiveAnnounce(
-  input: { mode: 'command' | 'auto'; ctx: LiveContext; streamLink?: string | null },
+  input: { mode: 'command' | 'auto'; ctx: LiveContext; streamLink?: string | null; linkFrom?: LiveLinkSource; editOnly?: boolean },
   deps: LiveDeps = {},
 ): Promise<LiveResult> {
   const env = deps.env ?? process.env
@@ -345,14 +366,16 @@ export async function runLiveAnnounce(
   const may = liveAnnounceMayPost(env)
 
   const withExisting = async (existing: AnnounceRow): Promise<LiveResult> => {
-    // The automatic path only fills a missing link; a host's /live link is never overwritten by it.
-    if (!stream || stream === existing.streamLink || (input.mode === 'auto' && existing.streamLink)) {
-      return { status: 'already', xText: xFor(existing), streamLink: existing.streamLink, discord: 'skipped', telegram: 'skipped' }
-    }
-    const updated = { ...existing, streamLink: stream }
+    const already = (): LiveResult => ({ status: 'already', xText: xFor(existing), streamLink: existing.streamLink, discord: 'skipped', telegram: 'skipped' })
+    if (!stream || stream === existing.streamLink) return already()
+    // The automatic path fills a missing link, and replaces one only when its origin outranks it (autoMayReplace).
+    if (input.mode === 'auto' && existing.streamLink && !(await autoMayReplace(input.linkFrom, existing, input.ctx, store))) return already()
+    const origin: LinkOrigin = input.mode === 'command' ? 'command' : (input.linkFrom ?? 'chat')
+    const updated = { ...existing, streamLink: stream, source: origin }
     let discord: LiveResult['discord'] = 'skipped'
     if (may) {
-      await store.update(key, { streamLink: stream })
+      // The origin (and, on the automatic path, the session it came from) is kept so a lesser link never replaces it.
+      await store.update(key, { streamLink: stream, source: origin, ...(input.mode === 'auto' && input.ctx.sessionId ? { sessionId: input.ctx.sessionId } : {}) })
       if (input.mode === 'command' && input.ctx.sessionId) await store.setSessionStream(input.ctx.sessionId, stream).catch(() => undefined)
       const t = existing.postedChannelId && existing.discordMessageId ? discordTarget(existing.postedChannelId, env) : null
       if (t && existing.discordMessageId) {
@@ -373,6 +396,7 @@ export async function runLiveAnnounce(
 
   const existing = await store.get(key)
   if (existing) return withExisting(existing)
+  if (input.editOnly) return { status: 'already', discord: 'skipped', telegram: 'skipped' }
 
   const row: AnnounceRow = {
     occurrenceKey: key,
@@ -383,7 +407,7 @@ export async function runLiveAnnounce(
     discordMessageId: null,
     streamLink: stream,
     randomCityKey: null,
-    source: input.mode,
+    source: input.mode === 'command' ? 'command' : stream ? (input.linkFrom ?? 'chat') : 'auto',
     startedAt: input.ctx.startedAt,
     reminderDueAt: new Date(now.getTime() + (settings.get('calls.liveReminderMinutes') as number) * 60_000),
     reminderQueuedAt: null,
@@ -517,6 +541,39 @@ export async function runLiveAnnounce(
   return result
 }
 
+/** Where an announced link came from; a higher rank is never replaced by a lower one on the automatic path. */
+export type LinkOrigin = 'command' | LiveLinkSource | 'auto'
+const ORIGIN_RANK: Record<string, number> = { command: 3, override: 2, 'host-chat': 1, chat: 0, auto: 0 }
+const originRank = (source: string | null | undefined) => ORIGIN_RANK[source ?? ''] ?? 0
+
+/**
+ * Whether an automatic link may replace a different link already announced:
+ *   - a /live link ('command') never: only another /live changes it;
+ *   - a session override replaces anything below it; another override only from the same session, or
+ *     from a session that started later (a recorder restart), so two overlapping recorders cannot flip it;
+ *   - a host's chat broadcast replaces only a plain chat link (never an override or /live link);
+ *   - a plain chat link never replaces anything.
+ */
+export async function autoMayReplace(
+  linkFrom: LiveLinkSource | undefined,
+  existing: Pick<AnnounceRow, 'source' | 'sessionId'>,
+  ctx: Pick<LiveContext, 'sessionId' | 'startedAt'>,
+  store: Pick<LiveStore, 'sessionStartedAt'>,
+): Promise<boolean> {
+  const have = originRank(existing.source)
+  if (existing.source === 'command') return false
+  if (linkFrom === 'override') {
+    if (have < ORIGIN_RANK.override) return true
+    if (!existing.sessionId || existing.sessionId === ctx.sessionId) return true
+    if (!ctx.sessionId) return false
+    const prev = await store.sessionStartedAt(existing.sessionId).catch(() => undefined)
+    if (prev === undefined) return false // cannot tell: keep what is there
+    return !prev || ctx.startedAt.getTime() > prev.getTime()
+  }
+  if (linkFrom === 'host-chat') return have < ORIGIN_RANK['host-chat']
+  return false
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reminder
 
@@ -607,6 +664,15 @@ export interface TickSession {
   startedAt: Date
   streamLink: string | null
   streamLinkOverride?: string | null
+  /** A broadcast link a host posted in the call chat (checked by the app). */
+  welcomeStreamLink?: string | null
+}
+
+/** The link the automatic path uses and where it came from: the host's override, a host's chat broadcast, else the first chat link. */
+export function tickStreamLink(s: Pick<TickSession, 'streamLink' | 'streamLinkOverride' | 'welcomeStreamLink'>): { link: string | null; from: LiveLinkSource } {
+  if (s.streamLinkOverride) return { link: s.streamLinkOverride, from: 'override' }
+  if (s.welcomeStreamLink) return { link: s.welcomeStreamLink, from: 'host-chat' }
+  return { link: s.streamLink, from: 'chat' }
 }
 
 /**
@@ -633,12 +699,19 @@ export async function liveAnnounceTick(s: TickSession | null, deps: LiveDeps = {
       }
     }
     const ctx: LiveContext = { eventId, voiceChannelId: s.channelId, sessionId: s.sessionId, startedAt: s.startedAt, ...(dayAt ? { dayAt } : {}) }
-    if (resolveToggle('calls.liveAnnounceAutoEnabled', settings, env) && now.getTime() - s.startedAt.getTime() <= AUTO_MAX_SESSION_AGE_MS) {
-      await runLiveAnnounce({ mode: 'auto', ctx, streamLink: s.streamLinkOverride ?? s.streamLink }, { ...deps, settings, env })
+    const age = now.getTime() - s.startedAt.getTime()
+    const { link, from } = tickStreamLink(s)
+    if (resolveToggle('calls.liveAnnounceAutoEnabled', settings, env)) {
+      if (age <= AUTO_MAX_SESSION_AGE_MS) {
+        await runLiveAnnounce({ mode: 'auto', ctx, streamLink: link, linkFrom: from }, { ...deps, settings, env })
+      } else if (age <= LIVE_POST_TTL_MS && link && from !== 'chat') {
+        // Later in the call: never a first post, but a host's corrected link still fixes the announcement.
+        await runLiveAnnounce({ mode: 'auto', ctx, streamLink: link, linkFrom: from, editOnly: true }, { ...deps, settings, env })
+      }
     }
     const key = occurrenceKey(ctx, env)
     if (key) await runLiveReminders({ ...deps, settings, env }, key)
-    if (key) await runHostsChatReminder(key, { streamLink: s.streamLinkOverride ?? s.streamLink }, { ...deps, settings, env })
+    if (key) await runHostsChatReminder(key, { streamLink: link }, { ...deps, settings, env })
   } catch (err) {
     console.error('[live-announce] tick failed:', err instanceof Error ? err.message : err)
   }
