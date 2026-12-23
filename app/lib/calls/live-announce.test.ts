@@ -290,6 +290,76 @@ describe('liveAnnounceTick', () => {
   })
 })
 
+describe('a corrected host link fixes the automatic announcement', () => {
+  const OLD = 'https://x.com/i/broadcasts/oldOne'
+  const NEW = 'https://x.com/i/broadcasts/newOne'
+  const KEY = '777:2026-11-15'
+  const session = { sessionId: 's1', eventId: '777', channelId: '888', crewId: 'community_call', hidden: false, endedAt: null, startedAt: START, streamLink: null }
+  const editBody = (h: ReturnType<typeof harness>, i: number) => (h.editDiscord.mock.calls[i] as unknown as [{ messageId: string }, { content: string }])
+
+  it('a host override set after the auto post edits the Discord message, without a second post or Telegram', async () => {
+    const h = harness()
+    await liveAnnounceTick(session, h.deps)
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD }, h.deps) // the host's first (wrong) link fills the missing one
+    await liveAnnounceTick({ ...session, streamLinkOverride: NEW, streamLink: NEW, welcomeStreamLink: NEW }, h.deps) // fixed on the live page
+    await liveAnnounceTick({ ...session, streamLinkOverride: NEW, streamLink: NEW, welcomeStreamLink: NEW }, h.deps) // idempotent
+    expect(h.postDiscord).toHaveBeenCalledTimes(1)
+    expect(h.editDiscord).toHaveBeenCalledTimes(2)
+    expect(editBody(h, 1)[0].messageId).toBe('4242')
+    expect(editBody(h, 1)[1].content).toContain(`stream ${NEW}`)
+    expect(editBody(h, 1)[1].content).not.toContain(OLD)
+    expect(h.rows.get(KEY)?.streamLink).toBe(NEW)
+    expect((h.enqueue.mock.calls as unknown as Array<[{ kind: string }]>).filter((c) => c[0].kind === 'live')).toHaveLength(1)
+    expect(h.sessionStream.s1).toBeUndefined()
+  })
+
+  it("a host's chat broadcast replaces the link the automatic path announced", async () => {
+    const h = harness()
+    await liveAnnounceTick({ ...session, streamLink: OLD }, h.deps) // the first chat link, anyone's
+    await liveAnnounceTick({ ...session, streamLink: OLD, welcomeStreamLink: NEW }, h.deps)
+    expect(h.postDiscord).toHaveBeenCalledTimes(1)
+    expect(h.editDiscord).toHaveBeenCalledTimes(1)
+    expect(h.rows.get(KEY)?.streamLink).toBe(NEW)
+  })
+
+  it('the override wins over a chat broadcast; a plain chat link never replaces an announced link', async () => {
+    const h = harness()
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD }, h.deps)
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD, welcomeStreamLink: NEW, streamLink: NEW }, h.deps)
+    expect(h.editDiscord).not.toHaveBeenCalled()
+    expect(h.rows.get(KEY)?.streamLink).toBe(OLD)
+  })
+
+  it("a host's chat broadcast never replaces a /live link given before the recorder started", async () => {
+    const h = harness()
+    await runLiveAnnounce({ mode: 'command', ctx: { ...CTX, sessionId: null }, streamLink: OLD }, h.deps)
+    await liveAnnounceTick({ ...session, welcomeStreamLink: NEW }, h.deps)
+    expect(h.editDiscord).not.toHaveBeenCalled()
+    expect(h.rows.get(KEY)?.streamLink).toBe(OLD)
+    // A host changing the override still does.
+    await liveAnnounceTick({ ...session, streamLinkOverride: NEW }, h.deps)
+    expect(h.rows.get(KEY)?.streamLink).toBe(NEW)
+  })
+
+  it('later in the call (past the auto window) only corrects the link: never a first post, never from a plain chat link', async () => {
+    const h = harness()
+    const later = { ...h.deps, now: () => new Date(START.getTime() + 45 * 60_000) }
+    await liveAnnounceTick({ ...session, streamLinkOverride: NEW }, later)
+    expect(h.postDiscord).not.toHaveBeenCalled()
+    expect(h.rows.size).toBe(0)
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD }, h.deps) // posted with OLD
+    await liveAnnounceTick({ ...session, streamLink: NEW }, later) // a plain chat link: ignored
+    expect(h.editDiscord).not.toHaveBeenCalled()
+    await liveAnnounceTick({ ...session, streamLinkOverride: NEW }, later)
+    expect(h.editDiscord).toHaveBeenCalledTimes(1)
+    expect(h.rows.get(KEY)?.streamLink).toBe(NEW)
+    // Past the live-post window nothing is touched.
+    await liveAnnounceTick({ ...session, streamLinkOverride: OLD }, { ...h.deps, now: () => new Date(START.getTime() + 3 * 3_600_000) })
+    expect(h.rows.get(KEY)?.streamLink).toBe(NEW)
+    expect(h.postDiscord).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('liveReplyText', () => {
   it('shows what was posted and the X text in a code block', () => {
     const r = liveReplyText({ status: 'posted', discord: 'posted', telegram: 'queued', telegramQueued: 2, xText: 'hello' })
