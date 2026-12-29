@@ -241,7 +241,14 @@ const About = () => {
                   pizzas, on May 22, 2010.
                 </p>
                 <p>
-                  An admin named Snax kept saying - with absolute, slightly
+                  An admin named{" "}
+                  <a
+                    href="https://snax.xyz"
+                    className="underline decoration-ink/30 underline-offset-4 hover:decoration-ink"
+                  >
+                    Snax
+                  </a>{" "}
+                  kept saying - with absolute, slightly
                   unreasonable certainty - that we should use digital art to
                   buy real pizza for strangers, in every city we could reach.
                   A few weeks later we were actually doing it. Three hundred
